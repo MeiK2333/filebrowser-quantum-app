@@ -25,7 +25,7 @@ export interface FolderPickerResult {
 
 export interface FolderPickerModalProps {
   open: () => boolean;
-  mode: () => "move" | "copy";
+  mode: () => "move" | "copy" | "upload";
   itemCount: () => number;
   client: () => FileBrowserClient | null;
   scopes: () => ScopeInfo[];
@@ -111,7 +111,8 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
     void loadDir(nextSource, "/");
   };
 
-  const actionLabel = () => (props.mode() === "move" ? "移动" : "复制");
+  const actionLabel = () =>
+    props.mode() === "move" ? "移动" : props.mode() === "copy" ? "复制" : "上传";
 
   return (
     <ModalDialog
@@ -124,7 +125,11 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
       }}
     >
       <DialogHeader
-        title={`${actionLabel()} ${props.itemCount()} 项到…`}
+        title={
+          props.mode() === "upload"
+            ? "选择上传目录"
+            : `${actionLabel()} ${props.itemCount()} 项到…`
+        }
         subtitle={`${source()}:${currentPath()}`}
         onClose={props.onCancel}
       />
@@ -220,17 +225,19 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
 
       {/* Options + Confirm footer */}
       <View class="border-t border-border bg-muted/20 px-4 py-3 gap-3">
-        <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs text-muted-foreground">同名时覆盖目标文件</Text>
-          <Switch
-            checked={overwrite()}
-            accessibilityLabel="同名时覆盖目标文件"
-            onChange={(e) => {
-              overwrite.set(e.checked);
-              if (e.checked) autoRename.set(false);
-            }}
-          />
-        </View>
+        <If when={props.mode() !== "upload"}>
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-xs text-muted-foreground">同名时覆盖目标文件</Text>
+            <Switch
+              checked={overwrite()}
+              accessibilityLabel="同名时覆盖目标文件"
+              onChange={(e) => {
+                overwrite.set(e.checked);
+                if (e.checked) autoRename.set(false);
+              }}
+            />
+          </View>
+        </If>
 
         <View class="flex-row justify-end gap-2">
           <Button variant="outline" size="md" label="取消" onPress={props.onCancel} />

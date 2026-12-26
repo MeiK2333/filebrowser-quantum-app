@@ -36,7 +36,7 @@ import {
   refreshDownloads,
   toLocalFileUrl,
 } from "../downloads";
-import { activeUploadCount, retryUploadTask, runPickerUploads } from "../uploads";
+import { activeUploadCount, retryUploadTask, runPickerUploads, uploadTasks } from "../uploads";
 import type {
   AppPreferences,
   ResourceItem,
@@ -152,6 +152,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
   const moveCopyPending = signal<MoveCopyPending>(null);
   const previewTarget = signal<PreviewTarget | null>(null);
   const shareTarget = signal<{ source: string; path: string } | null>(null);
+  const uploadPickPending = signal<"files" | "images" | null>(null);
 
   const switchTab = (next: MainTab) => {
     if (next === activeTab()) return;
@@ -197,6 +198,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
     () => scopes().find((s) => s.name === currentSource()) ?? scopes()[0],
   );
   const canCreate = computed(() => currentScopeInfo()?.permissions?.create ?? true);
+  const creatableScopes = computed(() => scopes().filter((s) => s.permissions?.create ?? true));
   const canModify = computed(() => currentScopeInfo()?.permissions?.modify ?? true);
   const canDelete = computed(() => currentScopeInfo()?.permissions?.delete ?? true);
   const canShare = computed(() => props.user().permissions?.share ?? true);
@@ -436,20 +438,29 @@ export function BrowserScreen(props: BrowserScreenProps) {
   };
 
   // --- Upload Files & Images ---
-  const uploadPickedFiles = async (files: { name: string; file: File }[]) => {
+  /** Reloads the home listing only when the upload landed in the directory it is showing. */
+  const refreshIfCurrent = (source: string, dirPath: string) =>
+    source === currentSource() && normalizePath(dirPath) === currentPath()
+      ? loadDirectory()
+      : undefined;
+
+  const uploadPickedFiles = async (
+    files: { name: string; file: File }[],
+    target: { source: string; path: string },
+  ) => {
     if (files.length === 0) return;
     await runPickerUploads({
       client: props.client(),
       serverName: props.profile().name,
-      source: currentSource(),
-      dirPath: currentPath(),
+      source: target.source,
+      dirPath: target.path,
       files,
       onAuthExpired: (reason) => props.onDisconnect(reason),
-      onDirectoryMutated: () => loadDirectory(),
+      onDirectoryMutated: () => refreshIfCurrent(target.source, target.path),
     });
   };
 
-  const handlePickFiles = async () => {
+  const handlePickFiles = async (target: { source: string; path: string }) => {
     createMenuOpen.set(false);
     try {
       const picked = await Picker.pickFiles({ multiple: true });
@@ -466,22 +477,28 @@ export function BrowserScreen(props: BrowserScreenProps) {
       if (tooLarge > 0) {
         props.onToast(`有 ${tooLarge} 个文件超过单文件读取上限，已跳过`, "warning");
       }
-      await uploadPickedFiles(valid);
+      await uploadPickedFiles(valid, target);
     } catch (err) {
       props.onToast(`选择文件失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
-  const handlePickImages = async () => {
+  const handlePickImages = async (target: { source: string; path: string }) => {
     createMenuOpen.set(false);
     try {
       const picked = await Picker.pickImages({ multiple: true });
       if (!picked || picked.length === 0) return;
-      await uploadPickedFiles(picked.map((p) => ({ name: p.file.name, file: p.file })));
+      await uploadPickedFiles(
+        picked.map((p) => ({ name: p.file.name, file: p.file })),
+        target,
+      );
     } catch (err) {
       props.onToast(`选择图片失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
+
+  // Home "+" menu uploads into the directory currently being viewed.
+  const homeTarget = () => ({ source: currentSource(), path: currentPath() });
 
   // --- Download (in-app primary + browser fallback) ---
   const handleDownloadItems = (items: ResourceItem[]) => {
@@ -1262,20 +1279,19 @@ export function BrowserScreen(props: BrowserScreenProps) {
       {/* TAB 2: UPLOADS */}
       <If when={activeTab() === "uploads"}>
         <UploadsView
-          currentSource={currentSource}
-          currentPath={currentPath}
-          canCreate={canCreate}
-          onOpenCreateMenu={() => createMenuOpen.set(true)}
-          onPickFiles={() => void handlePickFiles()}
-          onPickImages={() => void handlePickImages()}
-          onRetryTask={(id) =>
+          canCreate={() => creatableScopes().length > 0}
+          onPickFiles={() => uploadPickPending.set("files")}
+          onPickImages={() => uploadPickPending.set("images")}
+          onRetryTask={(id) => {
+            const task = uploadTasks().find((t) => t.id === id);
             void retryUploadTask({
               id,
               client: props.client(),
               onAuthExpired: (reason) => props.onDisconnect(reason),
-              onDirectoryMutated: () => loadDirectory(),
-            })
-          }
+              onDirectoryMutated: () =>
+                task ? refreshIfCurrent(task.source, parentPath(task.remotePath)) : undefined,
+            });
+          }}
           onToast={props.onToast}
         />
       </If>
@@ -1341,13 +1357,13 @@ export function BrowserScreen(props: BrowserScreenProps) {
             testID="create-upload-file-btn"
             icon="upload"
             label="从设备上传文件…"
-            onPress={() => void handlePickFiles()}
+            onPress={() => void handlePickFiles(homeTarget())}
           />
           <SheetActionItem
             testID="create-upload-img-btn"
             icon="image"
             label="从相册上传图片…"
-            onPress={() => void handlePickImages()}
+            onPress={() => void handlePickImages(homeTarget())}
           />
           <Separator class="my-1" />
           <SheetActionItem
@@ -1554,6 +1570,25 @@ export function BrowserScreen(props: BrowserScreenProps) {
         initialPath={currentPath}
         onCancel={() => moveCopyPending.set(null)}
         onConfirm={(res) => void handleMoveCopyConfirm(res)}
+      />
+
+      {/* FOLDER PICKER MODAL (upload target, independent of the home directory) */}
+      <FolderPickerModal
+        open={() => uploadPickPending() !== null}
+        mode={() => "upload"}
+        itemCount={() => 0}
+        client={() => props.client()}
+        scopes={creatableScopes}
+        initialSource={() => creatableScopes()[0]?.name ?? defaultSource()}
+        initialPath={() => "/"}
+        onCancel={() => uploadPickPending.set(null)}
+        onConfirm={(res) => {
+          const kind = uploadPickPending();
+          uploadPickPending.set(null);
+          const target = { source: res.targetSource, path: res.targetPath };
+          if (kind === "files") void handlePickFiles(target);
+          else if (kind === "images") void handlePickImages(target);
+        }}
       />
 
       {/* FILE PREVIEW & EDITOR MODAL */}

@@ -13,7 +13,6 @@ import {
   Card,
   CategoryThumbnail,
   EmptyState,
-  IconButton,
   MOTION,
   SegmentedTabs,
   type BadgeTone,
@@ -32,10 +31,7 @@ const FILTER_OPTIONS: readonly TabOption<UploadFilter>[] = [
 ];
 
 export interface UploadsViewProps {
-  currentSource: () => string;
-  currentPath: () => string;
   canCreate: () => boolean;
-  onOpenCreateMenu: () => void;
   onPickFiles: () => void;
   onPickImages: () => void;
   onRetryTask: (id: string) => void;
@@ -83,34 +79,21 @@ export function UploadsView(props: UploadsViewProps) {
     const parts: string[] = [];
     if (active > 0) parts.push(`进行中 ${active}`);
     if (done > 0) parts.push(`已完成 ${done}`);
-    const target = `${props.currentSource() || "无数据源"} ${props.currentPath()}`;
-    parts.push(`目标：${target}`);
     return parts.join(" · ");
   };
 
   return (
     <View testID="uploads-view" class="flex-1 bg-background min-h-0">
       {/* Top Header */}
-      <View class="flex-row items-center justify-between gap-2 border-b border-border bg-card ps-4 pe-2.5 py-2.5">
-        <View class="flex-1 min-w-0 gap-0.5">
-          <Text role="header" class="line-clamp-1 text-base font-bold text-foreground">
-            上传管理
-          </Text>
+      <View class="gap-0.5 border-b border-border bg-card px-4 py-2.5">
+        <Text role="header" class="line-clamp-1 text-base font-bold text-foreground">
+          上传管理
+        </Text>
+        <If when={headerSubtitle() !== ""}>
           <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
             {headerSubtitle()}
           </Text>
-        </View>
-
-        <IconButton
-          testID="uploads-top-create-btn"
-          icon="plus"
-          variant="primary"
-          size="sm"
-          disabled={!props.canCreate()}
-          hasPopup={true}
-          accessibilityLabel="新建与上传"
-          onPress={props.onOpenCreateMenu}
-        />
+        </If>
       </View>
 
       {/* Filter Tabs */}
@@ -177,7 +160,7 @@ export function UploadsView(props: UploadsViewProps) {
             title={filter() === "all" ? "暂无上传任务" : "当前分类下没有任务"}
             description={
               filter() === "all"
-                ? "点击右上角「+」或上方按钮，上传文件与相册图片到当前目录"
+                ? "点击上方按钮，选择目标目录后上传文件或相册图片"
                 : undefined
             }
           />
