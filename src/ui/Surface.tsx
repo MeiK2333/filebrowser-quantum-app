@@ -1,5 +1,4 @@
 import { Image, Text, View, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import type { FileCategory } from "../types";
 import { Icon, type ColorTokenName, type IconName, type IconSize } from "./Icon";
 import { FOCUS_RING_CLASS, ROW_MOTION_CLASS } from "./motion";
@@ -272,20 +271,21 @@ export interface PressableRowProps {
 }
 
 /**
- * Semantic pressable content surface built on `nsh/base` Button so rows retain
- * native button role, keyboard focus, and press feedback while supporting long-press.
+ * Semantic pressable content surface with the button role. Press and long press
+ * sit on the same view: only the innermost pressable view responds, so a long press
+ * on a row that wraps a pressable button never reaches the row.
  */
 export function PressableRow(props: PressableRowProps) {
   return (
-    <View onLongPress={props.onLongPress} class={`min-w-0 ${props.class ?? ""}`}>
-      <BaseButton
-        selected={props.selected}
-        accessibilityLabel={props.accessibilityLabel}
-        onPress={props.onPress}
-        class={`w-full rounded-(--radius) hover:bg-muted/60 active:bg-muted ${FOCUS_RING_CLASS} ${ROW_MOTION_CLASS}`}
-      >
-        {props.children}
-      </BaseButton>
+    <View
+      role="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{ selected: props.selected }}
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      class={`w-full min-w-0 rounded-(--radius) hover:bg-muted/60 active:bg-muted ${FOCUS_RING_CLASS} ${ROW_MOTION_CLASS} ${props.class ?? ""}`}
+    >
+      {props.children}
     </View>
   );
 }
