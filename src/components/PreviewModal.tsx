@@ -113,7 +113,13 @@ export function PreviewModal(props: PreviewModalProps) {
     });
   };
 
-  cleanup(() => disposeAudio());
+  // Dismissing a native Dialog hides the video surface without pausing its MediaPlayer.
+  const stopPlayback = () => {
+    videoPlaying.set(false);
+    disposeAudio();
+  };
+
+  cleanup(() => stopPlayback());
 
   const isLocal = () => Boolean(props.target()?.localDownload);
 
@@ -152,7 +158,7 @@ export function PreviewModal(props: PreviewModalProps) {
 
     queueMicrotask(() => {
       if (cancelled || seq !== loadSeq) return;
-      disposeAudio();
+      stopPlayback();
       batch(() => {
         error.set(null);
         imageError.set(null);
@@ -160,7 +166,7 @@ export function PreviewModal(props: PreviewModalProps) {
         textContent.set("");
         originalText.set("");
         loading.set(false);
-        videoPlaying.set(true);
+        videoPlaying.set(t !== null && getFileCategory(t.item) === "video");
         videoTime.set(0);
         videoDuration.set(0);
         videoScrubbing.set(false);
@@ -268,7 +274,7 @@ export function PreviewModal(props: PreviewModalProps) {
       });
       if (!discard) return;
     }
-    disposeAudio();
+    stopPlayback();
     props.onClose();
   };
 
@@ -435,13 +441,15 @@ export function PreviewModal(props: PreviewModalProps) {
       testID="preview-modal"
       onOpenChange={(e) => {
         if (!e.open) {
-          disposeAudio();
+          stopPlayback();
           props.onClose();
         }
       }}
       onCancel={() => {
         if (isDirty()) {
           void requestClose();
+        } else {
+          videoPlaying.set(false);
         }
       }}
     >
@@ -583,7 +591,7 @@ export function PreviewModal(props: PreviewModalProps) {
                           }}
                           src={(videoFallbackUrl() || videoSrc(target()))!}
                           controls={false}
-                          paused={!videoPlaying()}
+                          paused={props.target() === null || !videoPlaying()}
                           progressUpdateInterval={250}
                           class="w-full flex-1"
                           onLoad={(e) => {
