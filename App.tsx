@@ -5,19 +5,24 @@ import {
   activeConnection,
   appPreferences,
   bootstrapApp,
+  clearPendingSharedFiles,
   completeLogin,
   disconnectSession,
   isAppReady,
   loginBannerError,
+  pendingSharedFiles,
   persistProfiles,
   recordLocation,
+  removePendingSharedFile,
   savedProfiles,
+  subscribeIncomingSharedFiles,
   updatePreferences,
 } from "./src/store";
 import { Icon, showToast, Toaster } from "./src/ui";
 
 function App() {
   effect(() => bootstrapApp());
+  effect(() => subscribeIncomingSharedFiles());
 
   return (
     <View class="flex-1 bg-background">
@@ -38,6 +43,7 @@ function App() {
             <LoginScreen
               profiles={savedProfiles}
               initialError={loginBannerError}
+              pendingSharedCount={() => pendingSharedFiles().length}
               onSuccess={completeLogin}
               onSaveProfiles={persistProfiles}
             />
@@ -51,6 +57,9 @@ function App() {
               preferences={appPreferences}
               initialSource={conn().initialSource}
               initialPath={conn().initialPath}
+              pendingSharedFiles={pendingSharedFiles}
+              onRemoveSharedFile={removePendingSharedFile}
+              onClearSharedFiles={clearPendingSharedFiles}
               onUpdatePreferences={updatePreferences}
               onLocationChange={recordLocation}
               onDisconnect={disconnectSession}

@@ -387,6 +387,128 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     expect(app.texts()).toContain("界面组件预览");
     await app.press("id:ui-gallery-close-btn");
     await app.waitUntil(() => !app.shows("id:ui-gallery-modal"));
+
+    // 5. Verify both in-app download & browser fallback exist in item sheet, and DownloadsModal opens
+    await app.press("id:item-more-notes.txt");
+    await app.waitFor("id:sheet-download-btn");
+    expect(app.shows("id:sheet-browser-download-btn")).toBe(true);
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:sheet-download-btn"));
+
+    await app.press("id:open-downloads-btn");
+    await app.waitFor("id:downloads-modal");
+    expect(app.texts()).toContain("下载管理");
+    await app.press("id:dl-filter-completed");
+    await app.press("id:dl-filter-all");
+    await app.press("id:downloads-close-btn");
+    await app.waitUntil(() => !app.shows("id:downloads-modal"));
+  });
+
+  test("receives shared media from external apps and uploads to chosen directory", async () => {
+    const uploaded: { localPath: string; url: string; authToken?: string; contentType?: string }[] = [];
+    const imgsFiles: { name: string; size: number; type: string; modified: string }[] = [];
+    const iconUrl = new URL("./assets/icon.png", import.meta.url).href;
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      urlScheme: iconUrl,
+      modules: {
+        "fbq-downloader": {
+          "LocalFiles.statFile": () => ({ exists: true, isFile: true, size: 12345 }),
+          "LocalFiles.uploadFile": (opts: {
+            localPath: string;
+            url: string;
+            authToken?: string;
+            contentType?: string;
+          }) => {
+            uploaded.push(opts);
+            const url = new URL(opts.url);
+            const p = url.searchParams.get("path") || "";
+            const name = p.split("/").pop() || "icon.png";
+            imgsFiles.push({
+              name,
+              size: 12345,
+              type: opts.contentType || "image/png",
+              modified: "2026-12-26T19:00:00+08:00",
+            });
+            return { ok: true, status: 200, message: null };
+          },
+        },
+      },
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": (req) => {
+          const url = new URL(req.url);
+          const p = url.searchParams.get("path") || "/";
+          if (p === "/IMGS") {
+            return {
+              status: 200,
+              body: {
+                name: "IMGS",
+                path: "/IMGS",
+                source: "ROMS",
+                type: "directory",
+                size: 4096,
+                folders: [],
+                files: imgsFiles,
+              },
+            };
+          }
+          return {
+            status: 200,
+            body: {
+              name: "ROMS",
+              path: "/",
+              source: "ROMS",
+              type: "directory",
+              size: 4096,
+              folders: [
+                { name: "IMGS", size: 4096, type: "directory", modified: "2026-12-25T04:09:16+08:00" },
+              ],
+              files: [],
+            },
+          };
+        },
+      },
+    });
+
+    // Before login, LoginScreen should show pending shared file notice
+    await app.waitFor("id:login-screen");
+    expect(app.texts().some((t) => t.includes("已收到 1 个分享文件"))).toBe(true);
+
+    // Log in
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+
+    // ShareUploadModal should open automatically with icon.png
+    await app.waitFor("id:share-upload-modal");
+    expect(app.texts()).toContain("icon.png");
+
+    // Navigate into IMGS folder inside ShareUploadModal and upload there
+    await app.waitFor("id:share-upload-modal >> text:IMGS");
+    await app.press("id:share-upload-modal >> text:IMGS");
+    await app.waitFor("id:share-upload-modal >> text:返回上一级");
+    await app.press("id:share-upload-confirm");
+
+    // Modal closes and BrowserScreen navigates to /IMGS showing icon.png
+    await app.waitUntil(() => !app.shows("id:share-upload-modal"));
+    expect(uploaded.length).toBe(1);
+    const reqUrl = new URL(uploaded[0].url);
+    expect(reqUrl.searchParams.get("source")).toBe("ROMS");
+    expect(reqUrl.searchParams.get("path")).toBe("/IMGS/icon.png");
+    expect(reqUrl.searchParams.get("override")).toBe("true");
+    expect(uploaded[0].authToken).toBe("mock-jwt-token");
+    expect(uploaded[0].contentType).toBe("image/png");
+    await app.waitFor("text:icon.png");
   });
 });
 
@@ -420,24 +542,48 @@ describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {
     await app.waitFor(`text:${testDirName}`, { timeout: 8000 });
 
     // Enter the directory, create a text file, edit & save it
+    const dlFileName = `dl_${Date.now()}.txt`;
     await app.press(`text:${testDirName}`);
     await app.waitFor("id:go-parent-btn", { timeout: 8000 });
     await app.press("id:quick-more-create-btn");
     await app.waitFor("id:create-newfile-btn");
     await app.press("id:create-newfile-btn");
     await app.waitFor("id:input-dialog");
-    await app.type("id:input-dialog-field", "hello.txt");
+    await app.type("id:input-dialog-field", dlFileName);
     await app.press("id:input-dialog-confirm");
-    await app.waitFor("text:hello.txt", { timeout: 8000 });
+    await app.waitFor(`text:${dlFileName}`, { timeout: 8000 });
 
-    // Open & edit hello.txt
-    await app.press("text:hello.txt");
+    // Open & edit file
+    await app.press(`text:${dlFileName}`);
     await app.waitFor("id:text-editor-input", { timeout: 8000 });
     await app.type("id:text-editor-input", "Hello FileBrowser Quantum!");
     await app.press("id:preview-save-btn");
     await app.waitFor("text:已保存", { timeout: 8000 });
     await app.press("id:preview-close-btn");
-    await app.waitFor("text:hello.txt", { timeout: 8000 });
+    await app.waitFor(`text:${dlFileName}`, { timeout: 8000 });
+
+    // In-app download -> verify completion -> offline preview -> delete file & record
+    await app.press(`id:item-more-${dlFileName}`);
+    await app.waitFor("id:sheet-download-btn", { timeout: 8000 });
+    await app.press("id:sheet-download-btn");
+    await app.press("id:open-downloads-btn");
+    await app.waitFor("id:downloads-modal", { timeout: 8000 });
+    await app.waitFor(`id:dl-preview-${dlFileName}`, { timeout: 10000 });
+
+    // Offline in-app preview of downloaded text file
+    await app.press(`id:dl-preview-${dlFileName}`);
+    await app.waitFor("id:text-editor-input", { timeout: 8000 });
+    expect(app.value("id:text-editor-input")).toContain("Hello FileBrowser Quantum!");
+    expect(app.texts().some((t) => t.includes("本地离线"))).toBe(true);
+    await app.press("id:preview-close-btn");
+    await app.waitUntil(() => !app.shows("id:text-editor-input"));
+
+    // Delete downloaded task + local file
+    app.onDialog(() => "删除记录和文件");
+    await app.press(`id:dl-delete-${dlFileName}`);
+    await app.waitUntil(() => !app.shows(`id:dl-preview-${dlFileName}`), { timeout: 8000 });
+    await app.press("id:downloads-close-btn");
+    await app.waitUntil(() => !app.shows("id:downloads-modal"));
 
     // Go back up to root and delete the temporary folder cleanly
     await app.press("id:go-parent-btn");

@@ -1,5 +1,8 @@
+import { LocalFiles } from "fbq-downloader";
 import { batch, setColorScheme, signal } from "nsh";
+import { Application } from "nsh/desktop";
 import { FileBrowserClient } from "./api";
+import { applyMaxConcurrentDownloads, refreshDownloads } from "./downloads";
 import {
   DEFAULT_PREFERENCES,
   DEFAULT_PROFILES,
@@ -12,6 +15,14 @@ import {
 } from "./storage";
 import type { AppPreferences, ServerProfile, UserInfo } from "./types";
 import { showToast } from "./ui";
+import { fileName, inferMimeType } from "./utils";
+
+export interface IncomingSharedFile {
+  path: string;
+  name: string;
+  size: number | null;
+  mimeType: string;
+}
 
 export interface ActiveConnection {
   profile: ServerProfile;
@@ -33,6 +44,7 @@ const _profiles = signal<ServerProfile[]>([...DEFAULT_PROFILES]);
 const _preferences = signal<AppPreferences>({ ...DEFAULT_PREFERENCES });
 const _connection = signal<ActiveConnection | null>(null);
 const _loginError = signal<string | null>(null);
+const _pendingSharedFiles = signal<IncomingSharedFile[]>([]);
 
 let bootstrapRunId = 0;
 
@@ -50,6 +62,66 @@ export const activeConnection = () => _connection();
 
 /** Banner error shown on the login screen after an unexpected disconnect. */
 export const loginBannerError = () => _loginError();
+
+/** Files shared into the app from external apps (Gallery, Telegram, etc.) awaiting upload. */
+export const pendingSharedFiles = () => _pendingSharedFiles();
+
+/**
+ * Adds incoming shared file paths to the pending upload queue (deduplicating by path)
+ * and resolves their file sizes via the native helper.
+ */
+export function enqueueSharedFiles(paths: string[]): void {
+  const existing = _pendingSharedFiles();
+  const seen = new Set(existing.map((f) => f.path));
+  const additions: IncomingSharedFile[] = [];
+
+  for (const rawPath of paths) {
+    const cleaned = rawPath.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    const name = fileName(cleaned);
+    let size: number | null = null;
+    try {
+      const st = LocalFiles.statFile(cleaned);
+      if (st && st.exists && st.isFile && Number.isFinite(st.size)) {
+        size = st.size;
+      }
+    } catch {
+      // Ignore stat failures; uploadFile will report any I/O error
+    }
+    additions.push({
+      path: cleaned,
+      name: name && name !== "/" ? name : "shared_file",
+      size,
+      mimeType: inferMimeType(name),
+    });
+  }
+
+  if (additions.length === 0) return;
+  _pendingSharedFiles.set([...existing, ...additions]);
+}
+
+/** Removes a single file from the pending shared-upload queue. */
+export function removePendingSharedFile(path: string): void {
+  _pendingSharedFiles.update((list) => list.filter((item) => item.path !== path));
+}
+
+/** Clears all pending shared files from the upload queue. */
+export function clearPendingSharedFiles(): void {
+  _pendingSharedFiles.set([]);
+}
+
+/**
+ * Subscribes to system share/open-file events (`Application.on("openFiles")`).
+ * Returns the unsubscribe cleanup function.
+ */
+export function subscribeIncomingSharedFiles(): () => void {
+  return Application.on("openFiles", (event) => {
+    if (event && Array.isArray(event.paths) && event.paths.length > 0) {
+      enqueueSharedFiles(event.paths);
+    }
+  });
+}
 
 /**
  * Hydrates persisted profiles, preferences, and any saved session.
@@ -72,6 +144,8 @@ export function bootstrapApp(): () => void {
       _preferences.set(loadedPrefs);
     });
     setColorScheme(loadedPrefs.themeScheme);
+    applyMaxConcurrentDownloads(loadedPrefs.maxConcurrentDownloads);
+    refreshDownloads();
 
     if (savedSession && savedSession.token && savedSession.url) {
       try {
@@ -152,6 +226,9 @@ export function updatePreferences(patch: Partial<AppPreferences>): void {
   _preferences.set(next);
   if (patch.themeScheme) {
     setColorScheme(patch.themeScheme);
+  }
+  if (patch.maxConcurrentDownloads !== undefined) {
+    applyMaxConcurrentDownloads(patch.maxConcurrentDownloads);
   }
   void savePreferences(next);
 }

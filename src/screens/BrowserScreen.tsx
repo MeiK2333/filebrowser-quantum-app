@@ -15,11 +15,25 @@ import {
   View,
 } from "nsh";
 import { BackHandler, Haptics } from "nsh/mobile";
+import type { DownloadTask } from "fbq-downloader";
 import { ApiError, type FileBrowserClient } from "../api";
+import { DownloadsModal } from "../components/DownloadsModal";
 import { FolderPickerModal, type FolderPickerResult } from "../components/FolderPickerModal";
 import { InputDialog } from "../components/InputDialog";
-import { PreviewModal, type PreviewTarget } from "../components/PreviewModal";
+import {
+  PreviewModal,
+  type LocalDownloadPreviewInfo,
+  type PreviewTarget,
+} from "../components/PreviewModal";
 import { ShareModal } from "../components/ShareModal";
+import { ShareUploadModal } from "../components/ShareUploadModal";
+import type { IncomingSharedFile } from "../store";
+import {
+  activeDownloadCount,
+  enqueueResourcesDownload,
+  refreshDownloads,
+  toLocalFileUrl,
+} from "../downloads";
 import type {
   AppPreferences,
   ResourceItem,
@@ -77,6 +91,9 @@ export interface BrowserScreenProps {
   preferences: () => AppPreferences;
   initialSource?: string;
   initialPath?: string;
+  pendingSharedFiles?: () => IncomingSharedFile[];
+  onRemoveSharedFile?: (path: string) => void;
+  onClearSharedFiles?: () => void;
   onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
   onLocationChange: (source: string, path: string) => void;
   onDisconnect: (reason?: string) => void;
@@ -106,6 +123,12 @@ const THEME_OPTIONS: readonly TabOption<ThemeScheme>[] = [
   { value: "system", label: "跟随系统" },
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
+];
+
+const CONCURRENT_DOWNLOAD_OPTIONS: readonly TabOption<"1" | "2" | "3">[] = [
+  { value: "1", label: "1 个" },
+  { value: "2", label: "2 个" },
+  { value: "3", label: "3 个" },
 ];
 
 export function BrowserScreen(props: BrowserScreenProps) {
@@ -140,6 +163,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
   const actionItem = signal<ResourceItem | null>(null);
   const settingsOpen = signal<boolean>(false);
   const createMenuOpen = signal<boolean>(false);
+  const downloadsOpen = signal<boolean>(false);
   const galleryOpen = signal<boolean>(false);
   const inputDialogMode = signal<InputDialogMode>(null);
   const inputBusy = signal<boolean>(false);
@@ -443,8 +467,19 @@ export function BrowserScreen(props: BrowserScreenProps) {
     }
   };
 
-  // --- Download ---
-  const handleDownloadItems = async (items: ResourceItem[]) => {
+  // --- Download (in-app primary + browser fallback) ---
+  const handleDownloadItems = (items: ResourceItem[]) => {
+    if (items.length === 0) return;
+    enqueueResourcesDownload({
+      client: props.client(),
+      serverName: props.profile().name,
+      source: currentSource(),
+      currentPath: currentPath(),
+      items,
+    });
+  };
+
+  const handleBrowserDownloadItems = async (items: ResourceItem[]) => {
     if (items.length === 0) return;
     const paths = items.map((i) => joinPath(currentPath(), i.name));
     const url = props.client().downloadUrl(currentSource(), paths, false, "zip");
@@ -454,9 +489,39 @@ export function BrowserScreen(props: BrowserScreenProps) {
       props.onToast("无法打开浏览器，已复制下载链接", "warning");
     } else {
       props.onToast(
-        items.length === 1 ? `开始下载 ${items[0].name}` : `开始打包下载 ${items.length} 项`,
+        items.length === 1 ? `已在浏览器开始下载 ${items[0].name}` : `已在浏览器打包下载 ${items.length} 项`,
       );
     }
+  };
+
+  const handleOpenLocalPreview = (task: DownloadTask, completedSiblings: DownloadTask[]) => {
+    const toItem = (t: DownloadTask): ResourceItem => ({
+      name: t.fileName,
+      size: t.totalBytes ?? t.downloadedBytes,
+      type: t.mimeType,
+      modified: t.completedAt ? new Date(t.completedAt).toISOString() : undefined,
+      path: t.localPath,
+      source: t.source,
+      isDir: false,
+    });
+    const toLocalInfo = (t: DownloadTask): LocalDownloadPreviewInfo => ({
+      taskId: t.id,
+      localPath: t.localPath,
+      fileUrl: toLocalFileUrl(t.localPath),
+      exportedUri: t.exportedUri,
+    });
+    const localSiblingsByName: Record<string, LocalDownloadPreviewInfo> = {};
+    for (const s of completedSiblings) {
+      localSiblingsByName[s.fileName] = toLocalInfo(s);
+    }
+    previewTarget.set({
+      source: task.source,
+      dirPath: "/",
+      item: toItem(task),
+      siblings: completedSiblings.map(toItem),
+      localDownload: toLocalInfo(task),
+      localSiblingsByName,
+    });
   };
 
   const handleCopyDownloadLink = async (item: ResourceItem) => {
@@ -683,6 +748,37 @@ export function BrowserScreen(props: BrowserScreenProps) {
         </View>
 
         <View class="flex-row items-center gap-1.5">
+          <If
+            when={activeDownloadCount() > 0}
+            else={
+              <IconButton
+                testID="open-downloads-btn"
+                icon="download"
+                variant="secondary"
+                size="sm"
+                selected={downloadsOpen()}
+                accessibilityLabel="下载管理"
+                onPress={() => {
+                  refreshDownloads();
+                  downloadsOpen.set(true);
+                }}
+              />
+            }
+          >
+            <Button
+              testID="open-downloads-btn"
+              variant="primary"
+              size="sm"
+              leadingIcon="download"
+              label={String(activeDownloadCount())}
+              accessibilityLabel={`下载管理，${activeDownloadCount()} 个任务进行中`}
+              onPress={() => {
+                refreshDownloads();
+                downloadsOpen.set(true);
+              }}
+            />
+          </If>
+
           <IconButton
             testID="toggle-search-btn"
             icon="search"
@@ -1280,12 +1376,24 @@ export function BrowserScreen(props: BrowserScreenProps) {
               />
 
               <SheetActionItem
+                testID="sheet-download-btn"
                 icon="download"
-                label={isDirItem(item()) ? "打包下载 (ZIP)" : "下载"}
+                label={isDirItem(item()) ? "打包下载 (ZIP)" : "下载到应用内"}
                 onPress={() => {
                   const target = item();
                   actionItem.set(null);
-                  void handleDownloadItems([target]);
+                  handleDownloadItems([target]);
+                }}
+              />
+
+              <SheetActionItem
+                testID="sheet-browser-download-btn"
+                icon="externalLink"
+                label="在浏览器内下载"
+                onPress={() => {
+                  const target = item();
+                  actionItem.set(null);
+                  void handleBrowserDownloadItems([target]);
                 }}
               />
 
@@ -1460,6 +1568,31 @@ export function BrowserScreen(props: BrowserScreenProps) {
             />
           </View>
 
+          {/* Concurrent Downloads */}
+          <View class="gap-2">
+            <SectionHeading title="同时下载任务数" />
+            <SegmentedTabs
+              accessibilityLabel="同时下载任务数"
+              options={CONCURRENT_DOWNLOAD_OPTIONS}
+              value={String(Math.max(1, Math.min(3, props.preferences().maxConcurrentDownloads ?? 2))) as "1" | "2" | "3"}
+              onChange={(e) =>
+                props.onUpdatePreferences({ maxConcurrentDownloads: Number(e.value) })
+              }
+            />
+          </View>
+
+          {/* Downloads Manager Shortcut */}
+          <SheetActionItem
+            testID="settings-open-downloads-btn"
+            icon="download"
+            label="下载管理…"
+            onPress={() => {
+              settingsOpen.set(false);
+              refreshDownloads();
+              downloadsOpen.set(true);
+            }}
+          />
+
           {/* UI Gallery Entry */}
           <SheetActionItem
             testID="open-ui-gallery-btn"
@@ -1526,6 +1659,15 @@ export function BrowserScreen(props: BrowserScreenProps) {
         onConfirm={(res) => void handleMoveCopyConfirm(res)}
       />
 
+      {/* DOWNLOADS MANAGER MODAL */}
+      <DownloadsModal
+        open={downloadsOpen}
+        authToken={() => props.client().token || null}
+        onClose={() => downloadsOpen.set(false)}
+        onPreviewLocal={handleOpenLocalPreview}
+        onToast={props.onToast}
+      />
+
       {/* FILE PREVIEW & EDITOR MODAL */}
       <PreviewModal
         target={previewTarget}
@@ -1533,6 +1675,15 @@ export function BrowserScreen(props: BrowserScreenProps) {
         canModify={canModify}
         onClose={() => previewTarget.set(null)}
         onSaved={() => void loadDirectory()}
+        onDownload={(t) => {
+          enqueueResourcesDownload({
+            client: props.client(),
+            serverName: props.profile().name,
+            source: t.source,
+            currentPath: t.dirPath,
+            items: [t.item],
+          });
+        }}
         onToast={props.onToast}
         onShare={(src, path) => {
           previewTarget.set(null);
@@ -1541,7 +1692,12 @@ export function BrowserScreen(props: BrowserScreenProps) {
         onSwitchItem={(nextItem) => {
           const cur = previewTarget();
           if (cur) {
-            previewTarget.set({ ...cur, item: nextItem });
+            const nextLocal = cur.localSiblingsByName?.[nextItem.name] ?? cur.localDownload;
+            previewTarget.set({
+              ...cur,
+              item: nextItem,
+              localDownload: cur.localDownload ? nextLocal : undefined,
+            });
           }
         }}
       />
@@ -1553,6 +1709,30 @@ export function BrowserScreen(props: BrowserScreenProps) {
         source={() => shareTarget()?.source ?? ""}
         path={() => shareTarget()?.path ?? ""}
         onClose={() => shareTarget.set(null)}
+        onToast={props.onToast}
+      />
+
+      {/* INCOMING SHARE UPLOAD MODAL */}
+      <ShareUploadModal
+        files={() => props.pendingSharedFiles?.() ?? []}
+        client={() => props.client()}
+        scopes={scopes}
+        initialSource={currentSource}
+        initialPath={currentPath}
+        onRemoveFile={(p) => props.onRemoveSharedFile?.(p)}
+        onCancel={() => props.onClearSharedFiles?.()}
+        onUploaded={({ targetSource, targetPath }) => {
+          const norm = normalizePath(targetPath);
+          if (targetSource !== currentSource() || norm !== currentPath()) {
+            batch(() => {
+              currentSource.set(targetSource);
+              currentPath.set(norm);
+            });
+          } else {
+            void loadDirectory(targetSource, norm);
+          }
+        }}
+        onDisconnect={props.onDisconnect}
         onToast={props.onToast}
       />
 

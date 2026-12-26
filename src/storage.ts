@@ -13,6 +13,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   viewMode: "list",
   showHidden: false,
   themeScheme: "system",
+  maxConcurrentDownloads: 2,
 };
 
 export async function loadProfiles(): Promise<ServerProfile[]> {

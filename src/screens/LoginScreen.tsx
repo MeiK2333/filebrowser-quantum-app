@@ -24,6 +24,8 @@ export interface LoginScreenProps {
   profiles: () => ServerProfile[];
   /** Optional disconnect/session error message to display. */
   initialError?: () => string | null;
+  /** Number of incoming shared files waiting to be uploaded after login. */
+  pendingSharedCount?: () => number;
   /** Invoked after authentication succeeds. */
   onSuccess: (payload: LoginSuccessPayload) => void;
   /** Persists updated server profile list. */
@@ -173,6 +175,14 @@ export function LoginScreen(props: LoginScreenProps) {
             连接到 FileBrowser Quantum 服务器浏览与管理文件
           </Text>
         </View>
+
+        {/* Incoming Share Notice */}
+        <If when={(props.pendingSharedCount?.() ?? 0) > 0}>
+          <Banner
+            tone="info"
+            message={`已收到 ${props.pendingSharedCount?.() ?? 0} 个分享文件，登录服务器后即可选择目标目录上传。`}
+          />
+        </If>
 
         {/* Saved Server Profiles */}
         <If when={props.profiles().length > 0}>

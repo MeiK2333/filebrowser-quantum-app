@@ -182,6 +182,15 @@ export class FileBrowserClient {
     });
   }
 
+  uploadUrl(source: string, path: string, override = true): string {
+    const params = new URLSearchParams({
+      source,
+      path: normalizePath(path),
+      override: String(override),
+    });
+    return `${this.baseUrl}/api/resources?${params.toString()}`;
+  }
+
   async uploadFile(
     source: string,
     path: string,
@@ -396,6 +405,23 @@ export class FileBrowserClient {
       params.append("file", normalizePath(f));
     }
     if (inline) params.set("inline", "true");
+    if (files.length > 1) params.set("algo", algo);
+    return `${this.baseUrl}/api/resources/download?${params.toString()}`;
+  }
+
+  /**
+   * Builds a download URL without embedding the auth token in the query string,
+   * intended for the native in-app downloader which sends `Authorization: Bearer <token>`.
+   */
+  downloadRequestUrl(
+    source: string,
+    files: string[],
+    algo: "zip" | "tar.gz" = "zip",
+  ): string {
+    const params = new URLSearchParams({ source });
+    for (const f of files) {
+      params.append("file", normalizePath(f));
+    }
     if (files.length > 1) params.set("algo", algo);
     return `${this.baseUrl}/api/resources/download?${params.toString()}`;
   }

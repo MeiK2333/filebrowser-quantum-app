@@ -5,7 +5,6 @@ import {
   effect,
   Image,
   keymap,
-  openUrl,
   Scroll,
   signal,
   Text,
@@ -13,6 +12,12 @@ import {
   View,
 } from "nsh";
 import type { FileBrowserClient } from "../api";
+import {
+  exportDownloadedFile,
+  openDownloadedExternally,
+  readDownloadedText,
+  shareDownloadedFile,
+} from "../downloads";
 import type { ResourceItem } from "../types";
 import {
   Banner,
@@ -34,11 +39,22 @@ import {
   joinPath,
 } from "../utils";
 
+export interface LocalDownloadPreviewInfo {
+  taskId: string;
+  localPath: string;
+  fileUrl: string;
+  exportedUri: string | null;
+}
+
 export interface PreviewTarget {
   source: string;
   dirPath: string;
   item: ResourceItem;
   siblings: ResourceItem[];
+  /** Present when previewing a locally downloaded file offline from DownloadsModal. */
+  localDownload?: LocalDownloadPreviewInfo;
+  /** Mapping from sibling item name -> local download info for offline gallery navigation. */
+  localSiblingsByName?: Record<string, LocalDownloadPreviewInfo>;
 }
 
 export interface PreviewModalProps {
@@ -47,6 +63,7 @@ export interface PreviewModalProps {
   canModify: () => boolean;
   onClose: () => void;
   onSaved: () => void;
+  onDownload: (target: PreviewTarget) => void;
   onToast: (message: string, tone?: ToastTone) => void;
   onShare: (source: string, path: string) => void;
   onSwitchItem: (nextItem: ResourceItem) => void;
@@ -87,9 +104,12 @@ export function PreviewModal(props: PreviewModalProps) {
 
   cleanup(() => disposeAudio());
 
+  const isLocal = () => Boolean(props.target()?.localDownload);
+
   const fullPath = () => {
     const t = props.target();
     if (!t) return "";
+    if (t.localDownload) return t.localDownload.localPath;
     return t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name);
   };
 
@@ -110,7 +130,7 @@ export function PreviewModal(props: PreviewModalProps) {
     return imageSiblings().findIndex((s) => s.name === t.item.name);
   };
 
-  const isDirty = () => category() === "text" && textContent() !== originalText();
+  const isDirty = () => !isLocal() && category() === "text" && textContent() !== originalText();
 
   effect(() => {
     const t = props.target();
@@ -126,16 +146,36 @@ export function PreviewModal(props: PreviewModalProps) {
       loading.set(false);
     });
 
-    if (!t || !cli) return;
+    if (!t) return;
 
     const cat = getFileCategory(t.item);
-    const path = t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name);
+    const local = t.localDownload;
 
     if (cat === "text") {
       if (t.item.size > 2 * 1024 * 1024) {
-        error.set("文件大于 2 MB，请直接下载查看。");
+        error.set(
+          local
+            ? "文件大于 2 MB，请使用其他应用打开查看。"
+            : "文件大于 2 MB，请直接下载查看。",
+        );
         return;
       }
+
+      if (local) {
+        try {
+          const text = readDownloadedText(local.taskId);
+          batch(() => {
+            textContent.set(text);
+            originalText.set(text);
+          });
+        } catch (err) {
+          error.set(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
+
+      if (!cli) return;
+      const path = t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name);
       loading.set(true);
       void cli
         .getTextContent(t.source, path)
@@ -157,7 +197,16 @@ export function PreviewModal(props: PreviewModalProps) {
         });
     } else if (cat === "audio") {
       try {
-        const url = cli.streamUrl(t.source, path, t.item.viewToken);
+        const url = local
+          ? local.fileUrl
+          : cli
+            ? cli.streamUrl(
+                t.source,
+                t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name),
+                t.item.viewToken,
+              )
+            : "";
+        if (!url) return;
         const player = new AudioPlayer(url);
         activePlayer = player;
         player.on("load", (e) => {
@@ -200,7 +249,7 @@ export function PreviewModal(props: PreviewModalProps) {
   const handleSaveText = async () => {
     const t = props.target();
     const cli = props.client();
-    if (!t || !cli || saving()) return;
+    if (!t || !cli || t.localDownload || saving()) return;
     batch(() => {
       saving.set(true);
       error.set(null);
@@ -219,21 +268,43 @@ export function PreviewModal(props: PreviewModalProps) {
   keymap.bind(
     "mod+s",
     () => {
-      if (props.target() && category() === "text" && props.canModify() && isDirty()) {
+      if (props.target() && !isLocal() && category() === "text" && props.canModify() && isDirty()) {
         void handleSaveText();
       }
     },
     { when: "always" },
   );
 
-  const handleDownload = async () => {
+  const handleDownloadOrOpenExternal = () => {
     const t = props.target();
-    const cli = props.client();
-    if (!t || !cli) return;
-    const url = cli.downloadUrl(t.source, [fullPath()], false);
-    const res = await openUrl(url);
-    if (!res.opened) {
-      props.onToast("无法调用系统浏览器下载", "warning");
+    if (!t) return;
+    if (t.localDownload) {
+      const res = openDownloadedExternally(t.localDownload.taskId);
+      if (!res.ok) {
+        props.onToast(res.message || "无法用其他应用打开", "warning");
+      }
+      return;
+    }
+    props.onDownload(t);
+  };
+
+  const handleShareLocal = () => {
+    const local = props.target()?.localDownload;
+    if (!local) return;
+    const res = shareDownloadedFile(local.taskId);
+    if (!res.ok) {
+      props.onToast(res.message || "无法分享该文件", "warning");
+    }
+  };
+
+  const handleExportLocal = () => {
+    const local = props.target()?.localDownload;
+    if (!local) return;
+    const res = exportDownloadedFile(local.taskId);
+    if (res.ok) {
+      props.onToast("已导出到系统「下载/FileBrowserQuantum」目录", "success");
+    } else {
+      props.onToast(res.message || "导出失败", "error");
     }
   };
 
@@ -267,6 +338,22 @@ export function PreviewModal(props: PreviewModalProps) {
     props.onSwitchItem(imgs[nextIdx]);
   };
 
+  const imageSrc = (target: PreviewTarget): string | null => {
+    if (target.localDownload) return target.localDownload.fileUrl;
+    const cli = props.client();
+    if (!cli) return null;
+    const path = target.item.path ? target.item.path : joinPath(target.dirPath, target.item.name);
+    return cli.viewUrl(target.source, path, target.item.viewToken);
+  };
+
+  const videoSrc = (target: PreviewTarget): string | null => {
+    if (target.localDownload) return target.localDownload.fileUrl;
+    const cli = props.client();
+    if (!cli) return null;
+    const path = target.item.path ? target.item.path : joinPath(target.dirPath, target.item.name);
+    return cli.streamUrl(target.source, path, target.item.viewToken);
+  };
+
   return (
     <ModalDialog
       open={props.target() !== null}
@@ -291,7 +378,7 @@ export function PreviewModal(props: PreviewModalProps) {
         {(target) => {
           const item = () => target().item;
           const cat = () => getFileCategory(item());
-          const cli = () => props.client();
+          const localInfo = () => target().localDownload;
 
           return (
             <View class="flex-1">
@@ -311,11 +398,11 @@ export function PreviewModal(props: PreviewModalProps) {
                     {item().name}
                   </Text>
                   <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
-                    {`${formatBytes(item().size)} · ${item().type || "file"}`}
+                    {`${formatBytes(item().size)} · ${localInfo() ? "本地离线" : item().type || "file"}`}
                   </Text>
                 </View>
 
-                <If when={cat() === "text" && props.canModify()}>
+                <If when={!localInfo() && cat() === "text" && props.canModify()}>
                   <Button
                     testID="preview-save-btn"
                     variant="primary"
@@ -328,11 +415,12 @@ export function PreviewModal(props: PreviewModalProps) {
                 </If>
 
                 <IconButton
-                  icon="download"
+                  testID={localInfo() ? "preview-open-external-btn" : "preview-download-btn"}
+                  icon={localInfo() ? "externalLink" : "download"}
                   variant="secondary"
                   size="sm"
-                  accessibilityLabel="下载文件"
-                  onPress={() => void handleDownload()}
+                  accessibilityLabel={localInfo() ? "用其他应用打开" : "下载文件"}
+                  onPress={handleDownloadOrOpenExternal}
                 />
               </View>
 
@@ -341,9 +429,9 @@ export function PreviewModal(props: PreviewModalProps) {
                 {/* IMAGE VIEWER */}
                 <If when={cat() === "image"}>
                   <View class="flex-1 bg-media-surface items-center justify-center">
-                    <If when={Boolean(cli()) && !imageError()}>
+                    <If when={Boolean(imageSrc(target())) && !imageError()}>
                       <Image
-                        src={cli()!.viewUrl(target().source, fullPath(), item().viewToken)}
+                        src={imageSrc(target())!}
                         class="w-full flex-1 object-contain"
                         onError={(e) => imageError.set(e.message || "图片加载失败。")}
                       />
@@ -402,8 +490,10 @@ export function PreviewModal(props: PreviewModalProps) {
                         testID="text-editor-input"
                         value={textContent()}
                         mono={true}
-                        readonly={!props.canModify()}
-                        accessibilityLabel={`编辑 ${item().name}`}
+                        readonly={Boolean(localInfo()) || !props.canModify()}
+                        accessibilityLabel={
+                          localInfo() ? `查看 ${item().name}` : `编辑 ${item().name}`
+                        }
                         onChange={(e) => textContent.set(e.value)}
                         class="flex-1"
                       />
@@ -414,9 +504,9 @@ export function PreviewModal(props: PreviewModalProps) {
                 {/* VIDEO PLAYER */}
                 <If when={cat() === "video"}>
                   <View class="flex-1 bg-media-surface items-center justify-center">
-                    <If when={Boolean(cli()) && !mediaError()}>
+                    <If when={Boolean(videoSrc(target())) && !mediaError()}>
                       <Video
-                        src={cli()!.streamUrl(target().source, fullPath(), item().viewToken)}
+                        src={videoSrc(target())!}
                         controls={true}
                         class="w-full flex-1"
                         onError={(e) => mediaError.set(e.message || "视频播放失败。")}
@@ -428,9 +518,9 @@ export function PreviewModal(props: PreviewModalProps) {
                         <Button
                           variant="primary"
                           size="md"
-                          leadingIcon="download"
-                          label="下载并用外部播放"
-                          onPress={() => void handleDownload()}
+                          leadingIcon={localInfo() ? "externalLink" : "download"}
+                          label={localInfo() ? "用其他应用播放" : "下载到应用内"}
+                          onPress={handleDownloadOrOpenExternal}
                         />
                       </View>
                     </If>
@@ -515,24 +605,58 @@ export function PreviewModal(props: PreviewModalProps) {
                       </If>
                     </Card>
 
-                    <View class="w-full flex-row gap-3">
-                      <Button
-                        variant="primary"
-                        size="md"
-                        leadingIcon="download"
-                        label="下载文件"
-                        onPress={() => void handleDownload()}
-                        class="flex-1"
-                      />
-                      <Button
-                        variant="outline"
-                        size="md"
-                        leadingIcon="share"
-                        label="分享…"
-                        onPress={() => props.onShare(target().source, fullPath())}
-                        class="flex-1"
-                      />
-                    </View>
+                    <If
+                      when={Boolean(localInfo())}
+                      else={
+                        <View class="w-full flex-row gap-3">
+                          <Button
+                            variant="primary"
+                            size="md"
+                            leadingIcon="download"
+                            label="下载到应用内"
+                            onPress={handleDownloadOrOpenExternal}
+                            class="flex-1"
+                          />
+                          <Button
+                            variant="outline"
+                            size="md"
+                            leadingIcon="share"
+                            label="分享…"
+                            onPress={() => props.onShare(target().source, fullPath())}
+                            class="flex-1"
+                          />
+                        </View>
+                      }
+                    >
+                      <View class="w-full gap-2.5">
+                        <Button
+                          variant="primary"
+                          size="md"
+                          leadingIcon="externalLink"
+                          label="用其他应用打开"
+                          onPress={handleDownloadOrOpenExternal}
+                          class="w-full"
+                        />
+                        <View class="w-full flex-row gap-2.5">
+                          <Button
+                            variant="secondary"
+                            size="md"
+                            leadingIcon="share"
+                            label="分享文件"
+                            onPress={handleShareLocal}
+                            class="flex-1"
+                          />
+                          <Button
+                            variant="outline"
+                            size="md"
+                            leadingIcon="download"
+                            label="导出到系统下载"
+                            onPress={handleExportLocal}
+                            class="flex-1"
+                          />
+                        </View>
+                      </View>
+                    </If>
                   </Scroll>
                 </If>
               </View>

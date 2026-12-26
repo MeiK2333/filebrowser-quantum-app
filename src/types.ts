@@ -119,6 +119,7 @@ export interface AppPreferences {
   viewMode: ViewMode;
   showHidden: boolean;
   themeScheme: ThemeScheme;
+  maxConcurrentDownloads: number;
 }
 
 export interface SavedSession {

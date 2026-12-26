@@ -201,3 +201,63 @@ export function formatDuration(seconds: number): string {
   const secs = total % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
+
+/** Maximum single-file size supported by NSH `fs/promises.readFile` (64 MiB). */
+export const MAX_LOCAL_READ_BYTES = 64 * 1024 * 1024;
+
+const EXT_TO_MIME: Record<string, string> = {
+  // Images
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+  heic: "image/heic",
+  heif: "image/heif",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  // Videos
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  mkv: "video/x-matroska",
+  webm: "video/webm",
+  avi: "video/x-msvideo",
+  "3gp": "video/3gpp",
+  flv: "video/x-flv",
+  ts: "video/mp2t",
+  wmv: "video/x-ms-wmv",
+  // Audio
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  flac: "audio/flac",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  opus: "audio/opus",
+  wma: "audio/x-ms-wma",
+  // Documents & archives
+  pdf: "application/pdf",
+  txt: "text/plain",
+  md: "text/markdown",
+  json: "application/json",
+  xml: "application/xml",
+  html: "text/html",
+  htm: "text/html",
+  css: "text/css",
+  csv: "text/csv",
+  zip: "application/zip",
+  gz: "application/gzip",
+  tar: "application/x-tar",
+  rar: "application/vnd.rar",
+  "7z": "application/x-7z-compressed",
+};
+
+/** Infers a MIME type from a file name or path extension. */
+export function inferMimeType(name: string): string {
+  const ext = fileExtension(name);
+  if (!ext) return "application/octet-stream";
+  return EXT_TO_MIME[ext] ?? "application/octet-stream";
+}

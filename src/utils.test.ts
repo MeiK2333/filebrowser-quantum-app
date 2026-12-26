@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatDuration,
   getFileCategory,
+  inferMimeType,
   joinPath,
   normalizeBaseUrl,
   normalizePath,
@@ -59,5 +60,13 @@ describe("utils pure functions", () => {
       "asc",
     );
     expect(sorted.map((i) => i.name)).toEqual(["folderA", "folderB", "a.txt", "z.txt"]);
+  });
+
+  test("infers MIME types from file extensions", () => {
+    expect(inferMimeType("photo.JPG")).toBe("image/jpeg");
+    expect(inferMimeType("clip.mp4")).toBe("video/mp4");
+    expect(inferMimeType("voice.ogg")).toBe("audio/ogg");
+    expect(inferMimeType("doc.pdf")).toBe("application/pdf");
+    expect(inferMimeType("noext")).toBe("application/octet-stream");
   });
 });

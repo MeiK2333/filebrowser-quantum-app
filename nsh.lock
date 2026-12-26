@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "fbq-downloader",
+      "version": "0.1.0",
+      "path": "ext/fbq-downloader",
+      "module": "fbq-downloader"
+    }
+  ]
+}
