@@ -3,7 +3,8 @@
   "id": "com.meik.filebrowserquantum",
   "version": "1.0.0",
   "build": 1,
-  "icon": "assets/icon.svg",
+  "icon": "assets/icon.png",
+  "theme": "theme.json",
   "android": {
     "usesCleartextTraffic": true
   }

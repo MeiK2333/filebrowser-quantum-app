@@ -163,9 +163,14 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:toggle-search-btn");
     await app.waitFor("id:file-list");
 
-    // 5. Create new folder
+    // 5. Create new folder (and verify InputDialog is centered in viewport, not pinned to top)
     await app.press("id:quick-mkdir-btn");
     await app.waitFor("id:input-dialog");
+    const dlgField = app.layout("id:input-dialog-field")!;
+    const screenBox = app.layout("id:browser-screen")!;
+    expect(dlgField.y).toBeGreaterThan(screenBox.height * 0.25);
+    expect(dlgField.y + dlgField.height).toBeLessThan(screenBox.height * 0.75);
+    expect(dlgField.x).toBeGreaterThan(16);
     await app.type("id:input-dialog-field", "MyDocs");
     await app.press("id:input-dialog-confirm");
     await app.waitFor("text:MyDocs");
@@ -294,6 +299,94 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     expect(app.layout("id:logout-btn")!.x).toBeGreaterThanOrEqual(16);
     await app.back();
     await app.waitUntil(() => !app.shows("id:logout-btn"));
+  });
+
+  test("supports accessible labels, indeterminate select-all, unsaved-edit guard, and UI gallery", async () => {
+    const app = await open("./App.tsx", {
+      platform: "android",
+      colorScheme: "dark",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": (req) => {
+          if (req.url.includes("content=true")) {
+            return {
+              status: 200,
+              body: {
+                name: "notes.txt",
+                size: 5,
+                type: "text/plain",
+                content: "hello",
+                path: "/notes.txt",
+                source: "ROMS",
+              },
+            };
+          }
+          return {
+            status: 200,
+            body: {
+              name: "ROMS",
+              path: "/",
+              source: "ROMS",
+              type: "directory",
+              size: 4096,
+              folders: [{ name: "Docs", size: 4096, type: "directory" }],
+              files: [{ name: "notes.txt", size: 5, type: "text/plain" }],
+            },
+          };
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("text:Docs");
+    await app.waitFor("id:app-toast");
+
+    // 1. Accessible button lookup by role & name (grid toggle and settings)
+    await app.press("role:button[切换为网格视图]");
+    await app.waitFor("id:file-grid");
+    await app.press("role:button[切换为列表视图]");
+    await app.waitFor("id:file-list");
+
+    // 2. Multi-select partial -> all -> none via Checkbox
+    await app.press("id:toggle-select-btn");
+    await app.waitFor("id:batch-action-bar");
+    await app.press("text:Docs");
+    await app.waitFor("text:已选 1 / 2 项");
+    await app.press("text:已选 1 / 2 项");
+    await app.waitFor("text:已选 2 / 2 项");
+    await app.press("id:toggle-select-btn");
+    await app.waitUntil(() => !app.shows("id:batch-action-bar"));
+
+    // 3. Unsaved edit confirmation guard in PreviewModal
+    await app.press("text:notes.txt");
+    await app.waitFor("id:text-editor-input");
+    await app.type("id:text-editor-input", " world");
+    app.onDialog(() => "继续编辑");
+    await app.press("id:preview-close-btn");
+    expect(app.shows("id:text-editor-input")).toBe(true);
+    app.onDialog(() => "放弃修改");
+    await app.press("id:preview-close-btn");
+    await app.waitUntil(() => !app.shows("id:text-editor-input"));
+
+    // 4. Open UI Gallery from Settings sheet
+    await app.press("role:button[排序与设置]");
+    await app.waitFor("id:open-ui-gallery-btn");
+    await app.press("id:open-ui-gallery-btn");
+    await app.waitFor("id:ui-gallery-modal");
+    expect(app.texts()).toContain("界面组件预览");
+    await app.press("id:ui-gallery-close-btn");
+    await app.waitUntil(() => !app.shows("id:ui-gallery-modal"));
   });
 });
 

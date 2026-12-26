@@ -158,35 +158,6 @@ export function isExtractableArchive(name: string): boolean {
   );
 }
 
-export function getCategoryVisual(category: FileCategory, name: string): {
-  tag: string;
-  bgClass: string;
-  textClass: string;
-} {
-  switch (category) {
-    case "folder":
-      return { tag: "DIR", bgClass: "bg-amber-500/15", textClass: "text-amber-600 dark:text-amber-400" };
-    case "image":
-      return { tag: "IMG", bgClass: "bg-emerald-500/15", textClass: "text-emerald-600 dark:text-emerald-400" };
-    case "video":
-      return { tag: "VID", bgClass: "bg-purple-500/15", textClass: "text-purple-600 dark:text-purple-400" };
-    case "audio":
-      return { tag: "AUD", bgClass: "bg-pink-500/15", textClass: "text-pink-600 dark:text-pink-400" };
-    case "text": {
-      const ext = fileExtension(name).toUpperCase().slice(0, 4) || "TXT";
-      return { tag: ext, bgClass: "bg-sky-500/15", textClass: "text-sky-600 dark:text-sky-400" };
-    }
-    case "archive":
-      return { tag: "ZIP", bgClass: "bg-orange-500/15", textClass: "text-orange-600 dark:text-orange-400" };
-    case "pdf":
-      return { tag: "PDF", bgClass: "bg-red-500/15", textClass: "text-red-600 dark:text-red-400" };
-    default: {
-      const ext = fileExtension(name).toUpperCase().slice(0, 4) || "FILE";
-      return { tag: ext, bgClass: "bg-muted", textClass: "text-muted-foreground" };
-    }
-  }
-}
-
 export function sortResourceItems(
   items: ResourceItem[],
   sortKey: SortKey,
@@ -221,14 +192,6 @@ export function sortResourceItems(
     }
     return cmp * dir;
   });
-}
-
-export function chunkPairs<T>(items: T[], cols: number): T[][] {
-  const rows: T[][] = [];
-  for (let i = 0; i < items.length; i += cols) {
-    rows.push(items.slice(i, i + cols));
-  }
-  return rows;
 }
 
 export function formatDuration(seconds: number): string {

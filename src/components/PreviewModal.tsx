@@ -1,8 +1,10 @@
 import {
   AudioPlayer,
+  batch,
   cleanup,
   effect,
   Image,
+  keymap,
   openUrl,
   Scroll,
   signal,
@@ -10,14 +12,24 @@ import {
   Video,
   View,
 } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
 import type { FileBrowserClient } from "../api";
 import type { ResourceItem } from "../types";
+import {
+  Banner,
+  Button,
+  Card,
+  CategoryThumbnail,
+  confirmAction,
+  IconButton,
+  ModalDialog,
+  MOTION,
+  Textarea,
+  type ToastTone,
+} from "../ui";
 import {
   formatBytes,
   formatDate,
   formatDuration,
-  getCategoryVisual,
   getFileCategory,
   joinPath,
 } from "../utils";
@@ -35,7 +47,7 @@ export interface PreviewModalProps {
   canModify: () => boolean;
   onClose: () => void;
   onSaved: () => void;
-  onToast: (message: string) => void;
+  onToast: (message: string, tone?: ToastTone) => void;
   onShare: (source: string, path: string) => void;
   onSwitchItem: (nextItem: ResourceItem) => void;
 }
@@ -54,6 +66,7 @@ export function PreviewModal(props: PreviewModalProps) {
   const audioTime = signal(0);
   const audioDuration = signal(0);
   let activePlayer: AudioPlayer | null = null;
+  let loadSeq = 0;
 
   const disposeAudio = () => {
     if (activePlayer) {
@@ -61,13 +74,15 @@ export function PreviewModal(props: PreviewModalProps) {
         activePlayer.pause();
         activePlayer.dispose();
       } catch {
-        // ignore
+        // ignore player cleanup errors
       }
       activePlayer = null;
     }
-    audioPlaying.set(false);
-    audioTime.set(0);
-    audioDuration.set(0);
+    batch(() => {
+      audioPlaying.set(false);
+      audioTime.set(0);
+      audioDuration.set(0);
+    });
   };
 
   cleanup(() => disposeAudio());
@@ -95,15 +110,21 @@ export function PreviewModal(props: PreviewModalProps) {
     return imageSiblings().findIndex((s) => s.name === t.item.name);
   };
 
+  const isDirty = () => category() === "text" && textContent() !== originalText();
+
   effect(() => {
     const t = props.target();
     const cli = props.client();
+    const seq = ++loadSeq;
     disposeAudio();
-    error.set(null);
-    imageError.set(null);
-    mediaError.set(null);
-    textContent.set("");
-    originalText.set("");
+    batch(() => {
+      error.set(null);
+      imageError.set(null);
+      mediaError.set(null);
+      textContent.set("");
+      originalText.set("");
+      loading.set(false);
+    });
 
     if (!t || !cli) return;
 
@@ -112,21 +133,27 @@ export function PreviewModal(props: PreviewModalProps) {
 
     if (cat === "text") {
       if (t.item.size > 2 * 1024 * 1024) {
-        error.set("文件大于 2 MB，请直接下载查看");
+        error.set("文件大于 2 MB，请直接下载查看。");
         return;
       }
       loading.set(true);
       void cli
         .getTextContent(t.source, path)
         .then(({ text }) => {
-          textContent.set(text);
-          originalText.set(text);
+          if (seq !== loadSeq) return;
+          batch(() => {
+            textContent.set(text);
+            originalText.set(text);
+          });
         })
         .catch((err) => {
+          if (seq !== loadSeq) return;
           error.set(err instanceof Error ? err.message : String(err));
         })
         .finally(() => {
-          loading.set(false);
+          if (seq === loadSeq) {
+            loading.set(false);
+          }
         });
     } else if (cat === "audio") {
       try {
@@ -144,8 +171,10 @@ export function PreviewModal(props: PreviewModalProps) {
           audioPlaying.set(false);
         });
         player.on("error", (e) => {
-          mediaError.set(e.message || "音频播放失败");
-          audioPlaying.set(false);
+          batch(() => {
+            mediaError.set(e.message || "音频播放失败。");
+            audioPlaying.set(false);
+          });
         });
       } catch (err) {
         mediaError.set(err instanceof Error ? err.message : String(err));
@@ -153,16 +182,32 @@ export function PreviewModal(props: PreviewModalProps) {
     }
   });
 
+  const requestClose = async () => {
+    if (isDirty()) {
+      const discard = await confirmAction({
+        title: "放弃未保存的修改？",
+        description: "当前编辑尚未保存，离开后修改将丢失。",
+        confirmLabel: "放弃修改",
+        cancelLabel: "继续编辑",
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    disposeAudio();
+    props.onClose();
+  };
+
   const handleSaveText = async () => {
     const t = props.target();
     const cli = props.client();
     if (!t || !cli || saving()) return;
-    saving.set(true);
-    error.set(null);
+    batch(() => {
+      saving.set(true);
+      error.set(null);
+    });
     try {
       await cli.updateFileContent(t.source, fullPath(), textContent());
       originalText.set(textContent());
-      props.onToast("文件已保存");
       props.onSaved();
     } catch (err) {
       error.set(err instanceof Error ? err.message : String(err));
@@ -171,6 +216,16 @@ export function PreviewModal(props: PreviewModalProps) {
     }
   };
 
+  keymap.bind(
+    "mod+s",
+    () => {
+      if (props.target() && category() === "text" && props.canModify() && isDirty()) {
+        void handleSaveText();
+      }
+    },
+    { when: "always" },
+  );
+
   const handleDownload = async () => {
     const t = props.target();
     const cli = props.client();
@@ -178,7 +233,7 @@ export function PreviewModal(props: PreviewModalProps) {
     const url = cli.downloadUrl(t.source, [fullPath()], false);
     const res = await openUrl(url);
     if (!res.opened) {
-      props.onToast("无法调用系统浏览器下载");
+      props.onToast("无法调用系统浏览器下载", "warning");
     }
   };
 
@@ -212,50 +267,50 @@ export function PreviewModal(props: PreviewModalProps) {
     props.onSwitchItem(imgs[nextIdx]);
   };
 
-  const isDirty = () => category() === "text" && textContent() !== originalText();
-
   return (
-    <Dialog
+    <ModalDialog
       open={props.target() !== null}
-      animation="slide"
-      backdropClass="bg-background"
-      class="flex-1 w-full h-full bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+      variant="fullscreen"
+      closeOnEscape={!isDirty()}
+      closeOnBackdropPress={false}
+      accessibilityLabel="文件预览"
+      testID="preview-modal"
       onOpenChange={(e) => {
         if (!e.open) {
           disposeAudio();
           props.onClose();
         }
       }}
-      accessibilityLabel="文件预览"
-      testID="preview-modal"
+      onCancel={() => {
+        if (isDirty()) {
+          void requestClose();
+        }
+      }}
     >
       <If when={props.target()}>
         {(target) => {
           const item = () => target().item;
           const cat = () => getFileCategory(item());
-          const visual = () => getCategoryVisual(cat(), item().name);
           const cli = () => props.client();
 
           return (
             <View class="flex-1">
               {/* Top App Bar */}
-              <View class="flex-row items-center gap-2 border-b border-border px-3 py-2.5 bg-card">
-                <Button
+              <View class="flex-row items-center gap-2 border-b border-border bg-card px-2.5 py-2">
+                <IconButton
                   testID="preview-close-btn"
-                  onPress={() => {
-                    disposeAudio();
-                    props.onClose();
-                  }}
-                  class="h-9 items-center justify-center rounded-lg px-2.5 active:bg-muted"
-                >
-                  <Text class="text-sm font-medium text-foreground">{"< 返回"}</Text>
-                </Button>
+                  icon="arrowLeft"
+                  variant="ghost"
+                  size="md"
+                  accessibilityLabel="返回"
+                  onPress={() => void requestClose()}
+                />
 
-                <View class="flex-1">
-                  <Text class="line-clamp-1 text-sm font-semibold text-foreground">
+                <View class="flex-1 min-w-0 gap-0.5">
+                  <Text role="header" class="line-clamp-1 text-sm font-semibold text-foreground">
                     {item().name}
                   </Text>
-                  <Text class="line-clamp-1 text-[11px] text-muted-foreground">
+                  <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
                     {`${formatBytes(item().size)} · ${item().type || "file"}`}
                   </Text>
                 </View>
@@ -263,66 +318,67 @@ export function PreviewModal(props: PreviewModalProps) {
                 <If when={cat() === "text" && props.canModify()}>
                   <Button
                     testID="preview-save-btn"
+                    variant="primary"
+                    size="sm"
                     disabled={saving() || !isDirty()}
                     busy={saving()}
+                    label={saving() ? "保存中…" : isDirty() ? "保存" : "已保存"}
                     onPress={() => void handleSaveText()}
-                    class="h-9 items-center justify-center rounded-lg bg-primary px-3 active:bg-primary/90 disabled:opacity-45"
-                  >
-                    <Text class="text-xs font-semibold text-primary-foreground">
-                      {saving() ? "保存中…" : isDirty() ? "保存" : "已保存"}
-                    </Text>
-                  </Button>
+                  />
                 </If>
 
-                <Button
+                <IconButton
+                  icon="download"
+                  variant="secondary"
+                  size="sm"
+                  accessibilityLabel="下载文件"
                   onPress={() => void handleDownload()}
-                  class="h-9 items-center justify-center rounded-lg bg-secondary px-2.5 active:bg-secondary/80"
-                >
-                  <Text class="text-xs font-medium text-secondary-foreground">下载</Text>
-                </Button>
+                />
               </View>
 
               {/* Content area */}
-              <View class="flex-1">
+              <View class="flex-1 min-h-0">
                 {/* IMAGE VIEWER */}
                 <If when={cat() === "image"}>
-                  <View class="flex-1 bg-black items-center justify-center">
+                  <View class="flex-1 bg-media-surface items-center justify-center">
                     <If when={Boolean(cli()) && !imageError()}>
                       <Image
                         src={cli()!.viewUrl(target().source, fullPath(), item().viewToken)}
                         class="w-full flex-1 object-contain"
-                        onError={(e) => imageError.set(e.message || "图片加载失败")}
+                        onError={(e) => imageError.set(e.message || "图片加载失败。")}
                       />
                     </If>
                     <If when={Boolean(imageError())}>
-                      <View class="p-6 items-center gap-2">
-                        <Text class="text-sm text-red-400">{imageError() ?? ""}</Text>
+                      <View class="p-6 items-center gap-3">
+                        <Text class="text-sm text-destructive">{imageError() ?? ""}</Text>
                         <Button
+                          variant="media"
+                          size="sm"
+                          label="重试"
                           onPress={() => imageError.set(null)}
-                          class="rounded-lg bg-white/15 px-4 py-2"
-                        >
-                          <Text class="text-xs text-white">重试</Text>
-                        </Button>
+                        />
                       </View>
                     </If>
 
                     <If when={imageSiblings().length > 1}>
-                      <View class="w-full flex-row items-center justify-between border-t border-white/10 bg-black/80 px-4 py-3">
+                      <View class="w-full flex-row items-center justify-between border-t border-media-border bg-media-surface px-4 py-3">
                         <Button
+                          variant="media"
+                          size="sm"
+                          leadingIcon="chevronLeft"
+                          label="上一张"
                           onPress={() => stepImage(-1)}
-                          class="rounded-xl bg-white/15 px-4 py-2 active:bg-white/25"
-                        >
-                          <Text class="text-sm font-medium text-white">上一张</Text>
-                        </Button>
-                        <Text class="text-xs text-white/80">
+                        />
+                        <Text class="text-xs text-media-muted tabular-nums">
                           {`${currentImageIdx() + 1} / ${imageSiblings().length}`}
                         </Text>
                         <Button
+                          variant="media"
+                          size="sm"
+                          trailingIcon="chevronRight"
+                          label="下一张"
                           onPress={() => stepImage(1)}
-                          class="rounded-xl bg-white/15 px-4 py-2 active:bg-white/25"
-                        >
-                          <Text class="text-sm font-medium text-white">下一张</Text>
-                        </Button>
+                        />
                       </View>
                     </If>
                   </View>
@@ -337,20 +393,19 @@ export function PreviewModal(props: PreviewModalProps) {
                       </View>
                     </If>
                     <If when={!loading() && Boolean(error())}>
-                      <View class="p-5 gap-3">
-                        <Text class="text-sm text-destructive">{error() ?? ""}</Text>
+                      <View class="p-4">
+                        <Banner tone="destructive" message={error() ?? ""} />
                       </View>
                     </If>
                     <If when={!loading() && !error()}>
-                      <Input
+                      <Textarea
                         testID="text-editor-input"
                         value={textContent()}
-                        multiline={true}
+                        mono={true}
                         readonly={!props.canModify()}
-                        autoCapitalize="none"
-                        autoCorrect={false}
+                        accessibilityLabel={`编辑 ${item().name}`}
                         onChange={(e) => textContent.set(e.value)}
-                        class="flex-1 bg-background p-4 text-sm text-foreground font-mono"
+                        class="flex-1"
                       />
                     </If>
                   </View>
@@ -358,24 +413,25 @@ export function PreviewModal(props: PreviewModalProps) {
 
                 {/* VIDEO PLAYER */}
                 <If when={cat() === "video"}>
-                  <View class="flex-1 bg-black items-center justify-center">
+                  <View class="flex-1 bg-media-surface items-center justify-center">
                     <If when={Boolean(cli()) && !mediaError()}>
                       <Video
                         src={cli()!.streamUrl(target().source, fullPath(), item().viewToken)}
                         controls={true}
                         class="w-full flex-1"
-                        onError={(e) => mediaError.set(e.message || "视频播放失败")}
+                        onError={(e) => mediaError.set(e.message || "视频播放失败。")}
                       />
                     </If>
                     <If when={Boolean(mediaError())}>
                       <View class="p-6 items-center gap-3">
-                        <Text class="text-sm text-red-400">{mediaError() ?? ""}</Text>
+                        <Text class="text-sm text-destructive">{mediaError() ?? ""}</Text>
                         <Button
+                          variant="primary"
+                          size="md"
+                          leadingIcon="download"
+                          label="下载并用外部播放"
                           onPress={() => void handleDownload()}
-                          class="rounded-xl bg-primary px-4 py-2"
-                        >
-                          <Text class="text-sm text-primary-foreground">使用外部播放器/下载</Text>
-                        </Button>
+                        />
                       </View>
                     </If>
                   </View>
@@ -384,97 +440,98 @@ export function PreviewModal(props: PreviewModalProps) {
                 {/* AUDIO PLAYER */}
                 <If when={cat() === "audio"}>
                   <View class="flex-1 items-center justify-center p-6 gap-5">
-                    <View class="h-24 w-24 items-center justify-center rounded-3xl bg-pink-500/15">
-                      <Text class="text-2xl font-bold text-pink-600 dark:text-pink-400">AUD</Text>
-                    </View>
+                    <CategoryThumbnail category="audio" size="lg" />
                     <View class="items-center gap-1">
                       <Text class="text-base font-semibold text-foreground">{item().name}</Text>
-                      <Text class="text-xs text-muted-foreground">
+                      <Text class="text-xs text-muted-foreground tabular-nums">
                         {`${formatDuration(audioTime())} / ${formatDuration(audioDuration())}`}
                       </Text>
                     </View>
                     <If when={Boolean(mediaError())}>
-                      <Text class="text-xs text-destructive">{mediaError() ?? ""}</Text>
+                      <Banner tone="destructive" message={mediaError() ?? ""} />
                     </If>
                     <View class="flex-row items-center gap-3">
                       <Button
+                        variant="secondary"
+                        size="md"
+                        leadingIcon="rotateCcw"
+                        label="10秒"
+                        accessibilityLabel="快退 10 秒"
                         onPress={() => seekAudio(-10)}
-                        class="h-11 rounded-xl bg-secondary px-4 items-center justify-center active:bg-secondary/80"
-                      >
-                        <Text class="text-sm font-medium text-secondary-foreground">-10s</Text>
-                      </Button>
+                      />
                       <Button
+                        variant="primary"
+                        size="lg"
+                        leadingIcon={audioPlaying() ? "pause" : "play"}
+                        label={audioPlaying() ? "暂停" : "播放"}
                         onPress={() => void toggleAudio()}
-                        class="h-12 rounded-2xl bg-primary px-7 items-center justify-center active:bg-primary/90"
-                      >
-                        <Text class="text-base font-semibold text-primary-foreground">
-                          {audioPlaying() ? "暂停" : "播放"}
-                        </Text>
-                      </Button>
+                      />
                       <Button
+                        variant="secondary"
+                        size="md"
+                        trailingIcon="rotateCw"
+                        label="10秒"
+                        accessibilityLabel="快进 10 秒"
                         onPress={() => seekAudio(10)}
-                        class="h-11 rounded-xl bg-secondary px-4 items-center justify-center active:bg-secondary/80"
-                      >
-                        <Text class="text-sm font-medium text-secondary-foreground">+10s</Text>
-                      </Button>
+                      />
                     </View>
                   </View>
                 </If>
 
                 {/* OTHER / PDF / ARCHIVE */}
                 <If when={cat() === "other" || cat() === "pdf" || cat() === "archive"}>
-                  <Scroll class="flex-1" contentClass="p-6 items-center gap-5">
-                    <View
-                      class={`h-24 w-24 items-center justify-center rounded-3xl ${visual().bgClass}`}
-                    >
-                      <Text class={`text-2xl font-bold ${visual().textClass}`}>{visual().tag}</Text>
-                    </View>
+                  <Scroll
+                    class="flex-1"
+                    fadingEdgeLength={MOTION.scrollFadingEdge}
+                    contentClass="p-6 items-center gap-5"
+                  >
+                    <CategoryThumbnail category={cat()} size="lg" />
 
                     <View class="items-center gap-1">
                       <Text class="text-base font-semibold text-foreground">{item().name}</Text>
                       <Text class="text-xs text-muted-foreground">{fullPath()}</Text>
                     </View>
 
-                    <View class="w-full rounded-2xl border border-border bg-card p-4 gap-2.5">
-                      <View class="flex-row justify-between">
+                    <Card class="w-full gap-2.5">
+                      <View class="flex-row justify-between gap-4">
                         <Text class="text-xs text-muted-foreground">文件大小</Text>
-                        <Text class="text-xs font-medium text-foreground">
+                        <Text class="text-xs font-medium text-foreground tabular-nums">
                           {formatBytes(item().size)}
                         </Text>
                       </View>
-                      <View class="flex-row justify-between">
+                      <View class="flex-row justify-between gap-4">
                         <Text class="text-xs text-muted-foreground">MIME 类型</Text>
                         <Text class="text-xs font-medium text-foreground">
                           {item().type || "未知"}
                         </Text>
                       </View>
                       <If when={Boolean(item().modified)}>
-                        <View class="flex-row justify-between">
+                        <View class="flex-row justify-between gap-4">
                           <Text class="text-xs text-muted-foreground">修改时间</Text>
-                          <Text class="text-xs font-medium text-foreground">
+                          <Text class="text-xs font-medium text-foreground tabular-nums">
                             {formatDate(item().modified)}
                           </Text>
                         </View>
                       </If>
-                    </View>
+                    </Card>
 
                     <View class="w-full flex-row gap-3">
                       <Button
+                        variant="primary"
+                        size="md"
+                        leadingIcon="download"
+                        label="下载文件"
                         onPress={() => void handleDownload()}
-                        class="flex-1 h-11 items-center justify-center rounded-xl bg-primary active:bg-primary/90"
-                      >
-                        <Text class="text-sm font-semibold text-primary-foreground">
-                          下载文件
-                        </Text>
-                      </Button>
+                        class="flex-1"
+                      />
                       <Button
+                        variant="outline"
+                        size="md"
+                        leadingIcon="share"
+                        label="分享…"
                         onPress={() => props.onShare(target().source, fullPath())}
-                        class="flex-1 h-11 items-center justify-center rounded-xl border border-border bg-secondary active:bg-secondary/80"
-                      >
-                        <Text class="text-sm font-semibold text-secondary-foreground">
-                          创建分享
-                        </Text>
-                      </Button>
+                        class="flex-1"
+                      />
                     </View>
                   </Scroll>
                 </If>
@@ -483,6 +540,6 @@ export function PreviewModal(props: PreviewModalProps) {
           );
         }}
       </If>
-    </Dialog>
+    </ModalDialog>
   );
 }

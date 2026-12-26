@@ -1,7 +1,19 @@
-import { effect, List, Scroll, signal, Text, View } from "nsh";
-import { Button, Dialog, Switch } from "nsh/base";
+import { batch, effect, List, Scroll, signal, Text, View } from "nsh";
 import type { FileBrowserClient } from "../api";
 import type { ResourceItem, ScopeInfo } from "../types";
+import {
+  Banner,
+  Button,
+  CategoryThumbnail,
+  DialogHeader,
+  EmptyState,
+  Icon,
+  ModalDialog,
+  MOTION,
+  PressableRow,
+  SegmentedTabs,
+  Switch,
+} from "../ui";
 import { joinPath, normalizePath, parentPath, splitBreadcrumbs } from "../utils";
 
 export interface FolderPickerResult {
@@ -32,22 +44,35 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
   const overwrite = signal(false);
   const autoRename = signal(true);
 
+  let loadSeq = 0;
+
   const loadDir = async (src: string, path: string) => {
     const cli = props.client();
     if (!cli || !src) return;
-    loading.set(true);
-    error.set(null);
+    const seq = ++loadSeq;
+    batch(() => {
+      loading.set(true);
+      error.set(null);
+    });
     try {
       const info = await cli.getResource(src, path);
+      if (seq !== loadSeq) return;
       const list = (info.folders || [])
         .map((f) => ({ ...f, isDir: true, type: "directory" }))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+        );
       folders.set(list);
     } catch (err) {
-      error.set(err instanceof Error ? err.message : String(err));
-      folders.set([]);
+      if (seq !== loadSeq) return;
+      batch(() => {
+        error.set(err instanceof Error ? err.message : String(err));
+        folders.set([]);
+      });
     } finally {
-      loading.set(false);
+      if (seq === loadSeq) {
+        loading.set(false);
+      }
     }
   };
 
@@ -55,10 +80,12 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
     if (props.open()) {
       const s = props.initialSource();
       const p = normalizePath(props.initialPath());
-      source.set(s);
-      currentPath.set(p);
-      overwrite.set(false);
-      autoRename.set(true);
+      batch(() => {
+        source.set(s);
+        currentPath.set(p);
+        overwrite.set(false);
+        autoRename.set(true);
+      });
       void loadDir(s, p);
     }
   });
@@ -70,165 +97,141 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
   };
 
   const switchSource = (nextSource: string) => {
-    source.set(nextSource);
-    currentPath.set("/");
+    batch(() => {
+      source.set(nextSource);
+      currentPath.set("/");
+    });
     void loadDir(nextSource, "/");
   };
 
   const actionLabel = () => (props.mode() === "move" ? "移动" : "复制");
 
   return (
-    <Dialog
+    <ModalDialog
       open={props.open()}
-      animation="slide"
-      backdropClass="bg-black/55 items-center justify-center px-4 py-8"
-      class="w-full max-w-[420px] h-[540px] rounded-2xl border border-border bg-card overflow-hidden"
+      variant="tall"
+      accessibilityLabel={`选择${actionLabel()}目标目录`}
+      testID="folder-picker-modal"
       onOpenChange={(e) => {
         if (!e.open) props.onCancel();
       }}
-      accessibilityLabel={`选择${actionLabel()}目标目录`}
-      testID="folder-picker-modal"
     >
-      {/* Header */}
-      <View class="border-b border-border px-4 py-3.5 gap-1">
-        <View class="flex-row items-center justify-between">
-          <Text class="text-base font-semibold text-card-foreground">
-            {`${actionLabel()} ${props.itemCount()} 项到…`}
-          </Text>
-          <Button
-            onPress={props.onCancel}
-            class="rounded-lg px-2.5 py-1 active:bg-muted"
-          >
-            <Text class="text-sm text-muted-foreground">关闭</Text>
-          </Button>
-        </View>
-        <Text class="line-clamp-1 text-xs text-muted-foreground">
-          {`${source()}:${currentPath()}`}
-        </Text>
-      </View>
+      <DialogHeader
+        title={`${actionLabel()} ${props.itemCount()} 项到…`}
+        subtitle={`${source()}:${currentPath()}`}
+        onClose={props.onCancel}
+      />
 
-      {/* Source pills if multiple */}
+      {/* Source switcher pills */}
       <If when={props.scopes().length > 1}>
-        <Scroll horizontal class="max-h-11 border-b border-border" contentClass="flex-row items-center gap-2 px-3 py-2">
-          <Each of={props.scopes()} key={(s) => s.name}>
-            {(sc) => (
-              <Button
-                onPress={() => switchSource(sc().name)}
-                class={
-                  source() === sc().name
-                    ? "rounded-full bg-primary px-3 py-1"
-                    : "rounded-full bg-secondary px-3 py-1"
-                }
-              >
-                <Text
-                  class={
-                    source() === sc().name
-                      ? "text-xs font-medium text-primary-foreground"
-                      : "text-xs font-medium text-secondary-foreground"
-                  }
-                >
-                  {sc().name}
-                </Text>
-              </Button>
-            )}
-          </Each>
-        </Scroll>
+        <View class="border-b border-border bg-card">
+          <SegmentedTabs
+            variant="pills"
+            accessibilityLabel="目标数据源"
+            options={props.scopes().map((s) => ({ value: s.name, label: s.name }))}
+            value={source()}
+            onChange={(e) => switchSource(e.value)}
+          />
+        </View>
       </If>
 
       {/* Breadcrumbs */}
-      <Scroll horizontal class="max-h-10 border-b border-border bg-muted/40" contentClass="flex-row items-center gap-1 px-3 py-1.5">
+      <Scroll
+        horizontal
+        fadingEdgeLength={MOTION.scrollFadingEdge}
+        class="border-b border-border bg-muted/35"
+        contentClass="flex-row items-center gap-1 px-3 py-1.5"
+      >
         <Each of={splitBreadcrumbs(currentPath(), source() || "/")} key={(b) => b.path}>
           {(crumb, idx) => (
             <View class="flex-row items-center gap-1">
               <If when={idx() > 0}>
-                <Text class="text-xs text-muted-foreground">/</Text>
+                <Icon name="chevronRight" size="xs" color="muted-foreground" />
               </If>
               <Button
+                variant="ghost"
+                size="sm"
+                label={crumb().label}
                 onPress={() => navigate(crumb().path)}
-                class="rounded-md px-1.5 py-0.5 active:bg-muted"
-              >
-                <Text class="text-xs font-medium text-foreground">{crumb().label}</Text>
-              </Button>
+                class="px-2"
+              />
             </View>
           )}
         </Each>
       </Scroll>
 
       {/* Folder List */}
-      <View class="flex-1">
+      <View class="flex-1 min-h-0">
         <If when={currentPath() !== "/"}>
-          <Button
-            onPress={() => navigate(parentPath(currentPath()))}
-            class="flex-row items-center gap-3 border-b border-border/60 px-4 py-3 active:bg-muted/60"
-          >
-            <View class="h-8 w-8 items-center justify-center rounded-lg bg-muted">
-              <Text class="text-xs font-bold text-muted-foreground">..</Text>
-            </View>
-            <Text class="text-sm font-medium text-foreground">返回上一级</Text>
-          </Button>
+          <View class="border-b border-border/60 px-2 py-1">
+            <PressableRow onPress={() => navigate(parentPath(currentPath()))}>
+              <View class="min-h-12 flex-row items-center gap-3 px-2 py-2">
+                <View class="size-9 items-center justify-center rounded-(--radius-sm) bg-muted">
+                  <Icon name="arrowUp" size="sm" color="muted-foreground" />
+                </View>
+                <Text class="flex-1 text-sm font-medium text-foreground">返回上一级</Text>
+              </View>
+            </PressableRow>
+          </View>
         </If>
 
         <If when={Boolean(error())}>
-          <View class="p-4">
-            <Text class="text-sm text-destructive">{error() ?? ""}</Text>
+          <View class="p-3">
+            <Banner tone="destructive" message={error() ?? ""} />
           </View>
         </If>
 
         <List
           each={folders()}
-          keyExtractor={(item) => item.name}
+          estimatedItemSize={56}
+          keyExtractor={(item) => `${source()}:${currentPath()}/${item.name}`}
           refreshing={loading()}
           onRefresh={() => void loadDir(source(), currentPath())}
           class="flex-1"
           empty={
-            <View class="items-center justify-center py-12 px-4">
-              <Text class="text-sm text-muted-foreground">
-                {loading() ? "正在加载目录…" : "此目录下没有子文件夹"}
-              </Text>
-            </View>
+            <EmptyState
+              icon="folder"
+              title={loading() ? "正在加载目录…" : "此目录下没有子文件夹"}
+            />
           }
         >
           {(item) => (
-            <Button
-              onPress={() => navigate(joinPath(currentPath(), item().name))}
-              class="flex-row items-center gap-3 border-b border-border/50 px-4 py-3 active:bg-muted/60"
-            >
-              <View class="h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15">
-                <Text class="text-[11px] font-bold text-amber-600 dark:text-amber-400">DIR</Text>
-              </View>
-              <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
-                {item().name}
-              </Text>
-              <Text class="text-xs text-muted-foreground">{">"}</Text>
-            </Button>
+            <View class="border-b border-border/50 px-2 py-1">
+              <PressableRow onPress={() => navigate(joinPath(currentPath(), item().name))}>
+                <View class="min-h-12 flex-row items-center gap-3 px-2 py-2">
+                  <CategoryThumbnail category="folder" size="sm" />
+                  <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
+                    {item().name}
+                  </Text>
+                  <Icon name="chevronRight" size="sm" color="muted-foreground" />
+                </View>
+              </PressableRow>
+            </View>
           )}
         </List>
       </View>
 
       {/* Options + Confirm footer */}
-      <View class="border-t border-border bg-muted/20 px-4 py-3 gap-2.5">
-        <View class="flex-row items-center justify-between">
+      <View class="border-t border-border bg-muted/20 px-4 py-3 gap-3">
+        <View class="flex-row items-center justify-between gap-2">
           <Text class="text-xs text-muted-foreground">同名时覆盖目标文件</Text>
           <Switch
             checked={overwrite()}
+            accessibilityLabel="同名时覆盖目标文件"
             onChange={(e) => {
               overwrite.set(e.checked);
               if (e.checked) autoRename.set(false);
             }}
-            trackClass="h-6 w-11 rounded-full bg-muted p-0.5 checked:bg-primary"
-            thumbClass="h-5 w-5 rounded-full bg-background checked:translate-x-5"
           />
         </View>
 
-        <View class="flex-row justify-end gap-2.5">
-          <Button
-            onPress={props.onCancel}
-            class="h-10 items-center justify-center rounded-xl border border-border bg-secondary px-4 active:bg-secondary/80"
-          >
-            <Text class="text-sm font-medium text-secondary-foreground">取消</Text>
-          </Button>
+        <View class="flex-row justify-end gap-2">
+          <Button variant="outline" size="md" label="取消" onPress={props.onCancel} />
           <Button
             testID="folder-picker-confirm"
+            variant="primary"
+            size="md"
+            label={`${actionLabel()}到此处`}
             onPress={() =>
               props.onConfirm({
                 targetSource: source(),
@@ -237,14 +240,9 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
                 rename: !overwrite() && autoRename(),
               })
             }
-            class="h-10 items-center justify-center rounded-xl bg-primary px-4 active:bg-primary/90"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {`${actionLabel()}到此处`}
-            </Text>
-          </Button>
+          />
         </View>
       </View>
-    </Dialog>
+    </ModalDialog>
   );
 }
