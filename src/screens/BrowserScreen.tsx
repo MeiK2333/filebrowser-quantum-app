@@ -1085,13 +1085,22 @@ export function BrowserScreen(props: BrowserScreenProps) {
                           onPress={() => openItem(item())}
                           onLongPress={() => enterSelectMode(item())}
                         >
-                          <View>
-                            <CategoryThumbnail
-                              category={getFileCategory(item())}
-                              previewUrl={previewUrlForItem(item())}
-                              size="tile"
-                            />
-                            <View class="px-2.5 pt-2.5 pb-1 gap-0.5">
+                          <CategoryThumbnail
+                            category={getFileCategory(item())}
+                            previewUrl={previewUrlForItem(item())}
+                            size="tile"
+                          />
+                        </PressableRow>
+
+                        <View class="flex-row items-center gap-1 ps-2.5 pe-1.5 pt-2 pb-1.5">
+                          <PressableRow
+                            selected={isSelected()}
+                            accessibilityLabel={item().name}
+                            onPress={() => openItem(item())}
+                            onLongPress={() => enterSelectMode(item())}
+                            class="flex-1"
+                          >
+                            <View class="gap-0.5">
                               <Text class="line-clamp-1 text-xs font-medium text-foreground">
                                 {item().name}
                               </Text>
@@ -1099,11 +1108,9 @@ export function BrowserScreen(props: BrowserScreenProps) {
                                 {isDirItem(item()) ? "文件夹" : formatBytes(item().size)}
                               </Text>
                             </View>
-                          </View>
-                        </PressableRow>
+                          </PressableRow>
 
-                        <If when={!selectMode()}>
-                          <View class="flex-row justify-end px-1.5 pb-1.5">
+                          <If when={!selectMode()}>
                             <IconButton
                               testID={`item-more-${item().name}`}
                               icon="moreVertical"
@@ -1112,8 +1119,8 @@ export function BrowserScreen(props: BrowserScreenProps) {
                               accessibilityLabel={`操作 ${item().name}`}
                               onPress={() => actionItem.set(item())}
                             />
-                          </View>
-                        </If>
+                          </If>
+                        </View>
                       </SelectableCard>
                     </View>
                   );

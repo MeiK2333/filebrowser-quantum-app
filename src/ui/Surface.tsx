@@ -243,10 +243,8 @@ export function SelectableCard(props: SelectableCardProps) {
   const isTile = () => props.variant === "tile";
   return (
     <View
-      class={`${
-        isTile()
-          ? "rounded-(--radius-lg) overflow-hidden"
-          : "rounded-(--radius)"
+      class={`rounded-(--radius) ${
+        isTile() ? "overflow-hidden" : ""
       } transition-colors duration-150 motion-reduce:transition-none ${props.class ?? ""}`}
       classList={{
         "border-2 border-primary bg-primary/10": props.selected && isTile(),
