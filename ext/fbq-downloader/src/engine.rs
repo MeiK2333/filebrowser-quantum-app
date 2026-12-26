@@ -3,7 +3,7 @@
 //! - HTTP Range pause/resume via `.part` temporary files
 //! - Atomic task index persistence (`tasks.json`)
 //! - File collision deduplication & path sanitization
-//! - Clean deletion of records, `.part` files, downloaded files, and exported URIs
+//! - Clean deletion of records, `.part` files, and downloaded files
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -71,7 +71,6 @@ pub struct TaskRecord {
     pub speed_bytes_per_sec: u64,
     pub resumable: bool,
     pub error: Option<String>,
-    pub exported_uri: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
     pub completed_at: Option<u64>,
@@ -338,14 +337,6 @@ impl DownloadEngine {
         }))
     }
 
-    pub fn downloads_dir(&self) -> PathBuf {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .downloads_dir
-            .clone()
-    }
-
     pub fn set_max_concurrent(&self, n: usize) {
         let clamped = n.clamp(1, 4);
         {
@@ -392,7 +383,6 @@ impl DownloadEngine {
                 speed_bytes_per_sec: 0,
                 resumable: false,
                 error: None,
-                exported_uri: None,
                 created_at: now,
                 updated_at: now,
                 completed_at: None,
@@ -658,10 +648,6 @@ impl DownloadEngine {
             if local.exists() {
                 let _ = fs::remove_file(&local);
             }
-            #[cfg(target_os = "android")]
-            if let Some(uri) = rec.exported_uri.as_deref() {
-                android::delete_exported_uri(uri);
-            }
         }
 
         self.pump_queue();
@@ -761,46 +747,6 @@ impl DownloadEngine {
             let _ = path;
             Err("系统分享仅支持在 Android 设备上运行".to_owned())
         }
-    }
-
-    pub fn export_to_public_downloads(&self, id: &str) -> Result<String, String> {
-        let snap = self
-            .get(id)
-            .ok_or_else(|| "找不到指定的下载任务".to_owned())?;
-        if snap.record.status != TaskStatus::Completed {
-            return Err("文件尚未下载完成".to_owned());
-        }
-        let path = Path::new(&snap.record.local_path);
-        if !path.exists() {
-            return Err("本地文件不存在，可能已被删除".to_owned());
-        }
-
-        #[cfg(target_os = "android")]
-        let exported = android::export_to_public_downloads(
-            path,
-            &snap.record.file_name,
-            &snap.record.mime_type,
-        )?;
-
-        #[cfg(not(target_os = "android"))]
-        let exported = {
-            let export_dir = self.downloads_dir().join("exported");
-            fs::create_dir_all(&export_dir)
-                .map_err(|e| format!("创建导出目录失败：{e}"))?;
-            let target = export_dir.join(&snap.record.file_name);
-            fs::copy(path, &target).map_err(|e| format!("导出文件失败：{e}"))?;
-            target.to_string_lossy().into_owned()
-        };
-
-        {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(rec) = inner.tasks.get_mut(id) {
-                rec.exported_uri = Some(exported.clone());
-                rec.updated_at = now_ms();
-                persist_index(&inner);
-            }
-        }
-        Ok(exported)
     }
 
     pub fn storage_stats(&self) -> StorageStatsData {
@@ -1400,7 +1346,6 @@ mod tests {
             speed_bytes_per_sec: 1234,
             resumable: true,
             error: None,
-            exported_uri: None,
             created_at: 1,
             updated_at: 1,
             completed_at: None,

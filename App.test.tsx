@@ -400,10 +400,11 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:nav-tab-home");
     await app.waitFor("id:home-view");
 
-    // 5. Verify both in-app download & browser fallback exist in item sheet, and Downloads tab works
+    // 5. Verify only in-app download exists in item sheet, and Downloads tab works
     await app.press("id:item-more-notes.txt");
     await app.waitFor("id:sheet-download-btn");
-    expect(app.shows("id:sheet-browser-download-btn")).toBe(true);
+    expect(app.shows("id:sheet-browser-download-btn")).toBe(false);
+    expect(app.texts()).not.toContain("复制下载链接");
     await app.back();
     await app.waitUntil(() => !app.shows("id:sheet-download-btn"));
 

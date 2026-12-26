@@ -13,7 +13,6 @@ import {
 } from "nsh";
 import type { FileBrowserClient } from "../api";
 import {
-  exportDownloadedFile,
   openDownloadedExternally,
   readDownloadedText,
   shareDownloadedFile,
@@ -43,7 +42,6 @@ export interface LocalDownloadPreviewInfo {
   taskId: string;
   localPath: string;
   fileUrl: string;
-  exportedUri: string | null;
 }
 
 export interface PreviewTarget {
@@ -303,17 +301,6 @@ export function PreviewModal(props: PreviewModalProps) {
     const res = shareDownloadedFile(local.taskId);
     if (!res.ok) {
       props.onToast(res.message || "无法分享该文件", "warning");
-    }
-  };
-
-  const handleExportLocal = () => {
-    const local = props.target()?.localDownload;
-    if (!local) return;
-    const res = exportDownloadedFile(local.taskId);
-    if (res.ok) {
-      props.onToast("已导出到系统「下载/FileBrowserQuantum」目录", "success");
-    } else {
-      props.onToast(res.message || "导出失败", "error");
     }
   };
 
@@ -646,24 +633,14 @@ export function PreviewModal(props: PreviewModalProps) {
                           onPress={handleDownloadOrOpenExternal}
                           class="w-full"
                         />
-                        <View class="w-full flex-row gap-2.5">
-                          <Button
-                            variant="secondary"
-                            size="md"
-                            leadingIcon="share"
-                            label="分享文件"
-                            onPress={handleShareLocal}
-                            class="flex-1"
-                          />
-                          <Button
-                            variant="outline"
-                            size="md"
-                            leadingIcon="download"
-                            label="导出到系统下载"
-                            onPress={handleExportLocal}
-                            class="flex-1"
-                          />
-                        </View>
+                        <Button
+                          variant="secondary"
+                          size="md"
+                          leadingIcon="share"
+                          label="分享文件"
+                          onPress={handleShareLocal}
+                          class="w-full"
+                        />
                       </View>
                     </If>
                   </Scroll>

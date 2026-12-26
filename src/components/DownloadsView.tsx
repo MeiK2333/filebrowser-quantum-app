@@ -6,7 +6,6 @@ import {
   cancelDownload,
   clearCompletedDownloads,
   downloadTasks,
-  exportDownloadedFile,
   openDownloadedExternally,
   pauseAllDownloads,
   pauseDownload,
@@ -201,15 +200,6 @@ export function DownloadsView(props: DownloadsViewProps) {
     const res = shareDownloadedFile(task.id);
     if (!res.ok) {
       props.onToast(res.message || "无法分享该文件", "warning");
-    }
-  };
-
-  const handleExport = (task: DownloadTask) => {
-    const res = exportDownloadedFile(task.id);
-    if (res.ok) {
-      props.onToast("已导出到系统「下载/FileBrowserQuantum」目录", "success");
-    } else {
-      props.onToast(res.message || "导出失败", "error");
     }
   };
 
@@ -535,14 +525,6 @@ export function DownloadsView(props: DownloadsViewProps) {
                         label="预览"
                         onPress={() => handleOpenInAppOrExternal(task())}
                       />
-                      <Button
-                        testID={`dl-export-${task().fileName}`}
-                        variant="outline"
-                        size="sm"
-                        leadingIcon="download"
-                        label={task().exportedUri ? "已导出" : "导出"}
-                        onPress={() => handleExport(task())}
-                      />
                     </If>
                     <Button
                       testID={`dl-delete-${task().fileName}`}
@@ -652,19 +634,6 @@ export function DownloadsView(props: DownloadsViewProps) {
                     const t = task();
                     actionTask.set(null);
                     handleShare(t);
-                  }}
-                />
-                <SheetActionItem
-                  icon="download"
-                  label={
-                    task().exportedUri
-                      ? "重新导出到系统「下载」目录"
-                      : "导出到系统「下载」目录"
-                  }
-                  onPress={() => {
-                    const t = task();
-                    actionTask.set(null);
-                    handleExport(t);
                   }}
                 />
               </If>

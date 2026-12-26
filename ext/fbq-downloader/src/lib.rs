@@ -71,9 +71,6 @@ pub struct DownloadTask {
     /// Error message when `status` is `"failed"`.
     #[prop(nullable)]
     pub error: Option<String>,
-    /// Exported public Downloads URI (Android MediaStore) if exported.
-    #[prop(nullable)]
-    pub exported_uri: Option<String>,
     /// True if the task completed previously but the local file no longer exists on disk.
     pub file_missing: bool,
     /// Creation timestamp in Unix milliseconds.
@@ -98,7 +95,7 @@ pub struct DownloadStorageStats {
     pub total_bytes: f64,
 }
 
-/// Result of a native file action (open, share, export).
+/// Result of a native file action (open, share).
 #[derive(Debug, Clone, JsObject)]
 pub struct DownloadActionResult {
     /// Whether the operation succeeded.
@@ -106,9 +103,6 @@ pub struct DownloadActionResult {
     /// Optional status detail or error message.
     #[prop(nullable)]
     pub message: Option<String>,
-    /// Optional exported URI or path.
-    #[prop(nullable)]
-    pub uri: Option<String>,
 }
 
 impl From<TaskSnapshot> for DownloadTask {
@@ -129,7 +123,6 @@ impl From<TaskSnapshot> for DownloadTask {
             speed_bytes_per_sec: r.speed_bytes_per_sec as f64,
             resumable: r.resumable,
             error: r.error,
-            exported_uri: r.exported_uri,
             file_missing: snap.file_missing,
             created_at: r.created_at as f64,
             updated_at: r.updated_at as f64,
@@ -275,12 +268,10 @@ impl Downloader {
             Ok(()) => Ok(DownloadActionResult {
                 ok: true,
                 message: None,
-                uri: None,
             }),
             Err(msg) => Ok(DownloadActionResult {
                 ok: false,
                 message: Some(msg),
-                uri: None,
             }),
         }
     }
@@ -292,32 +283,10 @@ impl Downloader {
             Ok(()) => Ok(DownloadActionResult {
                 ok: true,
                 message: None,
-                uri: None,
             }),
             Err(msg) => Ok(DownloadActionResult {
                 ok: false,
                 message: Some(msg),
-                uri: None,
-            }),
-        }
-    }
-
-    /// Exports a completed downloaded file to the system public Downloads folder (Android 10+).
-    pub fn export_to_public_downloads(
-        sys: System,
-        id: String,
-    ) -> Result<DownloadActionResult, JsError> {
-        let eng = global_engine(sys.data_dir).map_err(JsError::Error)?;
-        match eng.export_to_public_downloads(&id) {
-            Ok(uri) => Ok(DownloadActionResult {
-                ok: true,
-                message: None,
-                uri: Some(uri),
-            }),
-            Err(msg) => Ok(DownloadActionResult {
-                ok: false,
-                message: Some(msg),
-                uri: None,
             }),
         }
     }

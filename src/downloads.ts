@@ -249,11 +249,3 @@ export function openDownloadedExternally(id: string): DownloadActionResult {
 export function shareDownloadedFile(id: string): DownloadActionResult {
   return Downloader.shareFile(id);
 }
-
-export function exportDownloadedFile(id: string): DownloadActionResult {
-  const res = Downloader.exportToPublicDownloads(id);
-  if (res.ok) {
-    refreshDownloads();
-  }
-  return res;
-}

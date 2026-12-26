@@ -1,12 +1,10 @@
 import {
   batch,
-  Clipboard,
   computed,
   effect,
   keyboardFrame,
   keymap,
   List,
-  openUrl,
   Picker,
   safeArea,
   Scroll,
@@ -500,7 +498,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
   // Home "+" menu uploads into the directory currently being viewed.
   const homeTarget = () => ({ source: currentSource(), path: currentPath() });
 
-  // --- Download (in-app primary + browser fallback) ---
+  // --- Download ---
   const handleDownloadItems = (items: ResourceItem[]) => {
     if (items.length === 0) return;
     enqueueResourcesDownload({
@@ -510,21 +508,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
       currentPath: currentPath(),
       items,
     });
-  };
-
-  const handleBrowserDownloadItems = async (items: ResourceItem[]) => {
-    if (items.length === 0) return;
-    const paths = items.map((i) => joinPath(currentPath(), i.name));
-    const url = props.client().downloadUrl(currentSource(), paths, false, "zip");
-    const res = await openUrl(url);
-    if (!res.opened) {
-      await Clipboard.writeText(url);
-      props.onToast("无法打开浏览器，已复制下载链接", "warning");
-    } else {
-      props.onToast(
-        items.length === 1 ? `已在浏览器开始下载 ${items[0].name}` : `已在浏览器打包下载 ${items.length} 项`,
-      );
-    }
   };
 
   const handleOpenLocalPreview = (task: DownloadTask, completedSiblings: DownloadTask[]) => {
@@ -541,7 +524,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
       taskId: t.id,
       localPath: t.localPath,
       fileUrl: toLocalFileUrl(t.localPath),
-      exportedUri: t.exportedUri,
     });
     const localSiblingsByName: Record<string, LocalDownloadPreviewInfo> = {};
     for (const s of completedSiblings) {
@@ -555,13 +537,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
       localDownload: toLocalInfo(task),
       localSiblingsByName,
     });
-  };
-
-  const handleCopyDownloadLink = async (item: ResourceItem) => {
-    const path = joinPath(currentPath(), item.name);
-    const url = props.client().downloadUrl(currentSource(), [path], false);
-    await Clipboard.writeText(url);
-    props.onToast("已复制下载链接", "success");
   };
 
   // --- Delete ---
@@ -1430,27 +1405,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
                   const target = item();
                   actionItem.set(null);
                   handleDownloadItems([target]);
-                }}
-              />
-
-              <SheetActionItem
-                testID="sheet-browser-download-btn"
-                icon="externalLink"
-                label="在浏览器内下载"
-                onPress={() => {
-                  const target = item();
-                  actionItem.set(null);
-                  void handleBrowserDownloadItems([target]);
-                }}
-              />
-
-              <SheetActionItem
-                icon="link"
-                label="复制下载链接"
-                onPress={() => {
-                  const target = item();
-                  actionItem.set(null);
-                  void handleCopyDownloadLink(target);
                 }}
               />
 
