@@ -26,7 +26,7 @@ export interface BottomNavBarProps<T extends string = string> {
 
 /**
  * Mobile bottom navigation bar wrapping `nsh/base` Tabs & Tab.
- * Provides >= 48dp touch targets, semantic theme tokens, active highlight pill,
+ * Provides >= 48dp touch targets, semantic theme tokens, an active icon tint,
  * and optional active-task count badges.
  */
 export function BottomNavBar<T extends string = string>(props: BottomNavBarProps<T>) {
@@ -59,7 +59,7 @@ export function BottomNavBar<T extends string = string>(props: BottomNavBarProps
                     props.onChange({ value: item().value });
                   }
                 }}
-                class={`group flex-1 min-h-13 items-center justify-center rounded-(--radius) py-1.5 px-1 gap-1 transition-colors duration-150 motion-reduce:transition-none hover:bg-muted/60 active:bg-muted selected:bg-primary/10 ${FOCUS_RING_CLASS}`}
+                class={`group flex-1 min-h-13 items-center justify-center rounded-(--radius) py-1.5 px-1 gap-1 transition-colors duration-150 motion-reduce:transition-none hover:bg-muted/60 ${FOCUS_RING_CLASS}`}
               >
                 <View class="flex-row items-center justify-center gap-1">
                   <Icon
@@ -76,11 +76,7 @@ export function BottomNavBar<T extends string = string>(props: BottomNavBarProps
                   </If>
                 </View>
                 <Text
-                  class={
-                    isActive()
-                      ? "line-clamp-1 text-xs font-semibold text-primary"
-                      : "line-clamp-1 text-xs font-medium text-muted-foreground"
-                  }
+                  class="line-clamp-1 text-xs font-medium text-muted-foreground"
                 >
                   {item().label}
                 </Text>

@@ -39,13 +39,14 @@ import {
 } from "../ui";
 import { formatBytes, formatDate, getFileCategory } from "../utils";
 
-type DownloadFilter = "all" | "active" | "completed" | "stopped";
+type DownloadFilter = "all" | "active" | "completed" | "paused" | "failed";
 
 const FILTER_OPTIONS: readonly TabOption<DownloadFilter>[] = [
   { value: "all", label: "全部", testID: "dl-filter-all" },
   { value: "active", label: "进行中", testID: "dl-filter-active" },
   { value: "completed", label: "已完成", testID: "dl-filter-completed" },
-  { value: "stopped", label: "暂停/失败", testID: "dl-filter-stopped" },
+  { value: "paused", label: "暂停", testID: "dl-filter-paused" },
+  { value: "failed", label: "失败", testID: "dl-filter-failed" },
 ];
 
 export interface DownloadsModalProps {
@@ -141,10 +142,11 @@ export function DownloadsModal(props: DownloadsModalProps) {
     if (f === "completed") {
       return all.filter((t) => t.status === "completed");
     }
-    if (f === "stopped") {
-      return all.filter(
-        (t) => t.status === "paused" || t.status === "failed" || t.status === "canceled",
-      );
+    if (f === "paused") {
+      return all.filter((t) => t.status === "paused");
+    }
+    if (f === "failed") {
+      return all.filter((t) => t.status === "failed");
     }
     return all;
   });

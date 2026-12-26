@@ -7,12 +7,15 @@ import {
 } from "../uploads";
 import {
   Badge,
+  BottomSheet,
   Button,
   Card,
   CategoryThumbnail,
   EmptyState,
+  IconButton,
   MOTION,
   SegmentedTabs,
+  SheetActionItem,
   type BadgeTone,
   type TabOption,
   type ToastTone,
@@ -51,6 +54,7 @@ function statusBadgeMeta(task: UploadTask): { label: string; tone: BadgeTone } {
 
 export function UploadsView(props: UploadsViewProps) {
   const filter = signal<UploadFilter>("all");
+  const uploadMenuOpen = signal<boolean>(false);
 
   const filteredTasks = computed<UploadTask[]>(() => {
     const all = uploadTasks();
@@ -73,49 +77,35 @@ export function UploadsView(props: UploadsViewProps) {
 
   return (
     <View testID="uploads-view" class="flex-1 bg-background min-h-0">
-      {/* Top Header */}
-      <View class="gap-0.5 border-b border-border bg-card px-4 py-2.5">
-        <Text role="header" class="line-clamp-1 text-base font-bold text-foreground">
-          上传管理
-        </Text>
-      </View>
-
       {/* Filter Tabs */}
-      <View class="border-b border-border bg-card px-3.5 py-2">
+      <View class="flex-row items-center gap-2 border-b border-border bg-card px-3.5 py-2">
         <SegmentedTabs
+          class="flex-1 min-w-0"
           accessibilityLabel="上传状态筛选"
           options={FILTER_OPTIONS}
           value={filter()}
           onChange={(e) => filter.set(e.value)}
         />
+        <IconButton
+          testID="uploads-add-btn"
+          icon="plus"
+          variant="primary"
+          size="sm"
+          disabled={!props.canCreate()}
+          hasPopup={true}
+          accessibilityLabel="上传"
+          onPress={() => uploadMenuOpen.set(true)}
+        />
       </View>
 
       {/* Quick Action Bar */}
-      <Scroll
-        horizontal
-        fadingEdgeLength={MOTION.scrollFadingEdge}
-        class="border-b border-border bg-muted/30"
-        contentClass="flex-row items-center gap-2 px-3.5 py-2"
-      >
-        <Button
-          testID="uploads-pick-file-btn"
-          variant="primary"
-          size="sm"
-          leadingIcon="upload"
-          disabled={!props.canCreate()}
-          label="上传文件"
-          onPress={props.onPickFiles}
-        />
-        <Button
-          testID="uploads-pick-img-btn"
-          variant="secondary"
-          size="sm"
-          leadingIcon="image"
-          disabled={!props.canCreate()}
-          label="上传图片"
-          onPress={props.onPickImages}
-        />
-        <If when={hasFinished()}>
+      <If when={hasFinished()}>
+        <Scroll
+          horizontal
+          fadingEdgeLength={MOTION.scrollFadingEdge}
+          class="border-b border-border bg-muted/30"
+          contentClass="flex-row items-center gap-2 px-3.5 py-2"
+        >
           <Button
             testID="uploads-clear-finished-btn"
             variant="outline"
@@ -127,8 +117,8 @@ export function UploadsView(props: UploadsViewProps) {
               if (count > 0) props.onToast(`已清空 ${count} 条上传记录`);
             }}
           />
-        </If>
-      </Scroll>
+        </Scroll>
+      </If>
 
       {/* Task List */}
       <List
@@ -207,6 +197,35 @@ export function UploadsView(props: UploadsViewProps) {
           );
         }}
       </List>
+
+      {/* Upload Source Sheet */}
+      <BottomSheet
+        open={uploadMenuOpen()}
+        accessibilityLabel="选择上传内容"
+        testID="uploads-source-sheet"
+        onOpenChange={(e) => uploadMenuOpen.set(e.open)}
+      >
+        <View class="pb-4 pt-1 gap-1">
+          <SheetActionItem
+            testID="uploads-menu-file-btn"
+            icon="upload"
+            label="从设备上传文件…"
+            onPress={() => {
+              uploadMenuOpen.set(false);
+              props.onPickFiles();
+            }}
+          />
+          <SheetActionItem
+            testID="uploads-menu-img-btn"
+            icon="image"
+            label="从相册上传图片…"
+            onPress={() => {
+              uploadMenuOpen.set(false);
+              props.onPickImages();
+            }}
+          />
+        </View>
+      </BottomSheet>
     </View>
   );
 }
