@@ -960,6 +960,230 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:nav-tab-home");
     await app.waitFor("id:home-view");
   });
+
+  test("loads video and image thumbnails via native Bearer fetch with badges and fallbacks", async () => {
+    const thumbCalls: { url: string; authToken?: string | null; cacheKey: string }[] = [];
+    const thumbDataUri = `data:image/svg+xml,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="black"/></svg>',
+    )}`;
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: {
+            name: "ROMS",
+            path: "/",
+            source: "ROMS",
+            type: "directory",
+            size: 4096,
+            folders: [],
+            files: [
+              {
+                name: "cover.mp4",
+                path: "/cover.mp4",
+                size: 2048,
+                type: "video/mp4",
+                hasPreview: true,
+                modified: "2026-12-26T10:00:00+08:00",
+              },
+              {
+                name: "plain.mp4",
+                path: "/plain.mp4",
+                size: 1024,
+                type: "video/mp4",
+                hasPreview: false,
+                modified: "2026-12-26T10:01:00+08:00",
+              },
+              {
+                name: "photo.jpg",
+                path: "/photo.jpg",
+                size: 512,
+                type: "image/jpeg",
+                hasPreview: true,
+                modified: "2026-12-26T10:02:00+08:00",
+              },
+            ],
+          },
+        },
+      },
+      modules: {
+        "fbq-downloader": {
+          "LocalFiles.fetchThumbnail": (options: {
+            url: string;
+            authToken?: string | null;
+            cacheKey: string;
+          }) => {
+            thumbCalls.push(options);
+            return {
+              ok: true,
+              fileUrl: thumbDataUri,
+              fromCache: false,
+              message: null,
+            };
+          },
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("text:cover.mp4");
+
+    // Video with hasPreview=true resolves a local image and shows the corner play badge.
+    await app.waitUntil(() => app.texts("id:item-thumb-cover.mp4").join("") === "");
+    expect(app.shows("id:item-thumb-cover.mp4-badge")).toBe(true);
+    const listThumbBox = app.layout("id:item-thumb-cover.mp4")!;
+    const listBadgeBox = app.layout("id:item-thumb-cover.mp4-badge")!;
+    expect(
+      Math.abs(listThumbBox.x + listThumbBox.width - (listBadgeBox.x + listBadgeBox.width) - 8),
+    ).toBeLessThan(1);
+    expect(
+      Math.abs(listThumbBox.y + listThumbBox.height - (listBadgeBox.y + listBadgeBox.height) - 8),
+    ).toBeLessThan(1);
+
+    // Video with hasPreview=false keeps the MP4 label and is never requested.
+    expect(app.texts("id:item-thumb-plain.mp4").join("")).toBe("MP4");
+    expect(app.shows("id:item-thumb-plain.mp4-badge")).toBe(false);
+
+    // Image thumbnails go through the native Bearer helper too, without a video badge.
+    await app.waitUntil(() => app.texts("id:item-thumb-photo.jpg").join("") === "");
+    expect(app.shows("id:item-thumb-photo.jpg-badge")).toBe(false);
+
+    expect(thumbCalls.length).toBe(2);
+    expect(thumbCalls.some((c) => c.url.includes("cover.mp4"))).toBe(true);
+    expect(thumbCalls.some((c) => c.url.includes("photo.jpg"))).toBe(true);
+    expect(thumbCalls.some((c) => c.url.includes("plain.mp4"))).toBe(false);
+    for (const call of thumbCalls) {
+      expect(call.authToken).toBe("mock-jwt-token");
+      expect(call.url).not.toContain("auth=");
+      expect(call.url).toContain("/api/resources/preview?");
+    }
+    expect(app.requests().filter((r) => r.url.includes("/api/resources/preview")).length).toBe(0);
+
+    // Switching to grid reuses resolved thumbnails and centers the video play badge.
+    await app.press("id:toggle-view-btn");
+    await app.waitFor("id:grid-thumb-cover.mp4");
+    await app.waitUntil(() => app.texts("id:grid-thumb-cover.mp4").join("") === "");
+    expect(app.shows("id:grid-thumb-cover.mp4-badge")).toBe(true);
+    const gridThumbBox = app.layout("id:grid-thumb-cover.mp4")!;
+    const gridBadgeBox = app.layout("id:grid-thumb-cover.mp4-badge")!;
+    expect(
+      Math.abs(
+        gridBadgeBox.x + gridBadgeBox.width / 2 - (gridThumbBox.x + gridThumbBox.width / 2),
+      ),
+    ).toBeLessThan(1);
+    expect(
+      Math.abs(
+        gridBadgeBox.y + gridBadgeBox.height / 2 - (gridThumbBox.y + gridThumbBox.height / 2),
+      ),
+    ).toBeLessThan(1);
+    expect(app.texts("id:grid-thumb-plain.mp4").join("")).toBe("MP4");
+    expect(thumbCalls.length).toBe(2);
+  });
+
+  test("keeps extension fallback on failed video thumbnails and retries on pull-to-refresh", async () => {
+    let allowThumb = false;
+    let thumbFetchCount = 0;
+    const thumbDataUri = `data:image/svg+xml,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="black"/></svg>',
+    )}`;
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: {
+            name: "ROMS",
+            path: "/",
+            source: "ROMS",
+            type: "directory",
+            size: 4096,
+            folders: [],
+            files: [
+              {
+                name: "retry.mp4",
+                path: "/retry.mp4",
+                size: 4096,
+                type: "video/mp4",
+                hasPreview: true,
+                modified: "2026-12-26T11:00:00+08:00",
+              },
+            ],
+          },
+        },
+      },
+      modules: {
+        "fbq-downloader": {
+          "LocalFiles.fetchThumbnail": () => {
+            thumbFetchCount += 1;
+            if (!allowThumb) {
+              return {
+                ok: false,
+                fileUrl: null,
+                fromCache: false,
+                message: "缩略图不可用 (HTTP 408)",
+              };
+            }
+            return {
+              ok: true,
+              fileUrl: thumbDataUri,
+              fromCache: false,
+              message: null,
+            };
+          },
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("id:item-thumb-retry.mp4");
+    await app.waitUntil(() => thumbFetchCount === 1);
+    expect(app.texts("id:item-thumb-retry.mp4").join("")).toBe("MP4");
+
+    // Failure is cached for the session: view switches do not spam the server.
+    await app.press("id:toggle-view-btn");
+    await app.waitFor("id:grid-thumb-retry.mp4");
+    await app.waitUntil(() => app.texts("id:grid-thumb-retry.mp4").join("") === "MP4");
+    expect(thumbFetchCount).toBe(1);
+    await app.press("id:toggle-view-btn");
+    await app.waitFor("id:item-thumb-retry.mp4");
+    expect(thumbFetchCount).toBe(1);
+
+    // Pull-to-refresh clears the failure mark and reloads the thumbnail successfully.
+    allowThumb = true;
+    await app.drag("id:file-list", { y: 320 });
+    await app.waitUntil(() => thumbFetchCount >= 2, { timeout: 5000 });
+    await app.waitUntil(() => app.texts("id:item-thumb-retry.mp4").join("") === "", {
+      timeout: 5000,
+    });
+    expect(app.shows("id:item-thumb-retry.mp4-badge")).toBe(true);
+  });
 });
 
 describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {

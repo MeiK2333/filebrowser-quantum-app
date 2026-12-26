@@ -23,12 +23,14 @@ import {
   type LocalDownloadPreviewInfo,
   type PreviewTarget,
 } from "../components/PreviewModal";
+import { ResourceThumbnail } from "../components/ResourceThumbnail";
 import { SettingsView } from "../components/SettingsView";
 import { ShareModal } from "../components/ShareModal";
 import { ShareUploadModal } from "../components/ShareUploadModal";
 import { StatsView } from "../components/StatsView";
 import { UploadsView } from "../components/UploadsView";
 import type { IncomingSharedFile, LoginSuccessPayload } from "../store";
+import { clearThumbnailFailures } from "../thumbnails";
 import {
   activeDownloadCount,
   enqueueResourcesDownload,
@@ -790,14 +792,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
     return "";
   };
 
-  const previewUrlForItem = (item: ResourceItem) => {
-    const cat = getFileCategory(item);
-    if (cat === "image" && item.hasPreview) {
-      return props.client().previewUrl(currentSource(), joinPath(currentPath(), item.name), "small");
-    }
-    return null;
-  };
-
   return (
     <View
       testID="browser-screen"
@@ -1040,7 +1034,10 @@ export function BrowserScreen(props: BrowserScreenProps) {
                 estimatedItemSize={68}
                 keyExtractor={(item) => `${currentSource()}:${currentPath()}/${item.name}`}
                 refreshing={loading()}
-                onRefresh={() => void loadDirectory()}
+                onRefresh={() => {
+                  clearThumbnailFailures();
+                  void loadDirectory();
+                }}
                 class="flex-1"
                 empty={
                   <EmptyState
@@ -1080,11 +1077,13 @@ export function BrowserScreen(props: BrowserScreenProps) {
                         class="flex-1"
                       >
                         <View class="flex-row items-center gap-3 py-0.5 pe-1">
-                          <CategoryThumbnail
-                            category={getFileCategory(item())}
-                            name={item().name}
-                            previewUrl={previewUrlForItem(item())}
+                          <ResourceThumbnail
+                            item={item}
+                            source={currentSource}
+                            dirPath={currentPath}
+                            client={props.client}
                             size="md"
+                            testID={`item-thumb-${item().name}`}
                           />
 
                           <View class="flex-1 min-w-0 gap-0.5">
@@ -1135,7 +1134,10 @@ export function BrowserScreen(props: BrowserScreenProps) {
                 estimatedItemSize={172}
                 keyExtractor={(item) => `${currentSource()}:${currentPath()}/${item.name}`}
                 refreshing={loading()}
-                onRefresh={() => void loadDirectory()}
+                onRefresh={() => {
+                  clearThumbnailFailures();
+                  void loadDirectory();
+                }}
                 class="flex-1"
                 contentClass="p-2"
                 empty={
@@ -1156,11 +1158,13 @@ export function BrowserScreen(props: BrowserScreenProps) {
                           onPress={() => openItem(item())}
                           onLongPress={() => enterSelectMode(item())}
                         >
-                          <CategoryThumbnail
-                            category={getFileCategory(item())}
-                            name={item().name}
-                            previewUrl={previewUrlForItem(item())}
+                          <ResourceThumbnail
+                            item={item}
+                            source={currentSource}
+                            dirPath={currentPath}
+                            client={props.client}
                             size="tile"
+                            testID={`grid-thumb-${item().name}`}
                           />
                         </PressableRow>
 

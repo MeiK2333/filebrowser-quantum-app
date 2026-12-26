@@ -1,4 +1,4 @@
-import { Image, Text, View, type JSX } from "nsh";
+import { Image, signal, Text, View, type JSX } from "nsh";
 import type { FileCategory } from "../types";
 import { fileExtension } from "../utils";
 import { Icon, type ColorTokenName, type IconName, type IconSize } from "./Icon";
@@ -209,13 +209,19 @@ export interface CategoryThumbnailProps {
   category: FileCategory;
   /** File name used to render an uppercase extension label when there is no preview image. */
   name?: string;
-  /** Optional preview image URL (used when available for images). */
+  /** Optional preview image URL (local `file://` or remote URL); falls back on load error. */
   previewUrl?: string | null;
   /** Thumbnail size slot (default `"md"`). */
   size?: ThumbnailSize;
+  /** Stable test identifier applied to the active thumbnail or fallback surface. */
+  testID?: string;
 }
 
-/** Preview image when available, otherwise an uppercase extension label or category icon badge. */
+/**
+ * Preview image when available, otherwise an uppercase extension label or category icon badge.
+ * Video thumbnails show a centered play badge on tiles and a corner badge on smaller slots;
+ * failed image loads fall back to the label.
+ */
 export function CategoryThumbnail(props: CategoryThumbnailProps) {
   const size = () => props.size ?? "md";
   const meta = () => CATEGORY_META[props.category];
@@ -223,12 +229,17 @@ export function CategoryThumbnail(props: CategoryThumbnailProps) {
     props.category === "folder" || !props.name
       ? ""
       : fileExtension(props.name).toUpperCase();
+  const failedSrc = signal<string | null>(null);
+  const showImage = () => Boolean(props.previewUrl) && failedSrc() !== props.previewUrl;
 
   return (
     <If
-      when={Boolean(props.previewUrl)}
+      when={showImage()}
       else={
-        <View class={`items-center justify-center ${THUMB_BOX[size()]} ${meta().bgClass}`}>
+        <View
+          testID={props.testID}
+          class={`items-center justify-center ${THUMB_BOX[size()]} ${meta().bgClass}`}
+        >
           <If
             when={Boolean(ext())}
             else={<Icon name={meta().icon} size={THUMB_ICON[size()]} color={meta().color} />}
@@ -242,10 +253,38 @@ export function CategoryThumbnail(props: CategoryThumbnailProps) {
         </View>
       }
     >
-      <Image
-        src={props.previewUrl!}
-        class={`bg-muted object-cover ${THUMB_BOX[size()]}`}
-      />
+      <View class={`relative overflow-hidden ${THUMB_BOX[size()]}`} testID={props.testID}>
+        <Image
+          src={props.previewUrl!}
+          fadeDuration={0}
+          class="h-full w-full bg-muted object-cover"
+          onError={() => failedSrc.set(props.previewUrl ?? null)}
+        />
+        <If when={props.category === "video"}>
+          <If
+            when={size() === "tile"}
+            else={
+              <View class="absolute top-0 right-0 bottom-0 left-0 items-end justify-end p-2">
+                <View
+                  testID={props.testID ? `${props.testID}-badge` : undefined}
+                  class="items-center justify-center rounded-full bg-scrim p-0.5"
+                >
+                  <Icon name="play" size="xs" color="media-foreground" />
+                </View>
+              </View>
+            }
+          >
+            <View class="absolute top-0 right-0 bottom-0 left-0 items-center justify-center">
+              <View
+                testID={props.testID ? `${props.testID}-badge` : undefined}
+                class="size-10 items-center justify-center rounded-full bg-scrim"
+              >
+                <Icon name="play" size="md" color="media-foreground" />
+              </View>
+            </View>
+          </If>
+        </If>
+      </View>
     </If>
   );
 }

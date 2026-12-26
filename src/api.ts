@@ -442,12 +442,15 @@ export class FileBrowserClient {
     });
   }
 
+  /**
+   * Preview image URL fetched by the native thumbnail helper with `Authorization: Bearer`.
+   * Never embeds the token in the query string because `<Image>` cannot send auth headers.
+   */
   previewUrl(source: string, path: string, size: "small" | "large" = "small"): string {
     const params = new URLSearchParams({
       source,
       path: normalizePath(path),
       size,
-      auth: this._token,
     });
     return `${this.baseUrl}/api/resources/preview?${params.toString()}`;
   }

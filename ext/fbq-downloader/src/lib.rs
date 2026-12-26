@@ -4,12 +4,14 @@
 mod android;
 mod engine;
 mod preview;
+mod thumbnail;
 mod upload;
 
 use nsh_core::prelude::*;
 
 use crate::engine::{EnqueueParams, StorageStatsData, TaskSnapshot, global_engine};
 use crate::preview::{PreviewMediaRequest, prepare_playable_media_async};
+use crate::thumbnail::{ThumbnailRequest, fetch_thumbnail_async};
 use crate::upload::{
     LocalUploadRequest, stat_local_file, upload_local_file_async, upload_progress_bytes,
 };
@@ -362,6 +364,32 @@ pub struct PlayableMediaResult {
     pub message: Option<String>,
 }
 
+/// Options for fetching a server-generated thumbnail with Bearer auth into the local cache.
+#[derive(Debug, Clone, JsObject)]
+pub struct FetchThumbnailOptions {
+    /// Full HTTP/HTTPS preview URL (auth goes in `auth_token`, never in the query string).
+    pub url: String,
+    /// Optional Bearer token sent in the `Authorization` header.
+    pub auth_token: Option<String>,
+    /// Stable cache key (include source, path, size, and modified time so edits invalidate it).
+    pub cache_key: String,
+}
+
+/// Result of fetching or reading a cached thumbnail from local disk.
+#[derive(Debug, Clone, JsObject)]
+pub struct ThumbnailResult {
+    /// Whether a valid local image file is available.
+    pub ok: bool,
+    /// `file://` URL to pass to `<Image>` when `ok` is true.
+    #[prop(nullable)]
+    pub file_url: Option<String>,
+    /// True when served from an existing disk cache entry without a network request.
+    pub from_cache: bool,
+    /// Error detail when `ok` is false.
+    #[prop(nullable)]
+    pub message: Option<String>,
+}
+
 /// Native local-file stat and streaming HTTP upload helpers for incoming shared files.
 #[module]
 pub struct LocalFiles;
@@ -426,6 +454,30 @@ impl LocalFiles {
                 ok: outcome.ok,
                 file_url: outcome.file_url,
                 patched_count: outcome.patched_ctts,
+                message: outcome.message,
+            })
+        })
+    }
+
+    /// Fetches a server preview thumbnail with `Authorization: Bearer` into the app cache and
+    /// returns a `file://` URL for `<Image>`. At most 3 network fetches run concurrently so
+    /// scrolling a video folder does not saturate the server's FFmpeg worker slots.
+    pub fn fetch_thumbnail(
+        sys: System,
+        options: FetchThumbnailOptions,
+    ) -> Later<ThumbnailResult> {
+        let base_dir = sys.paths.cache_dir.or(sys.data_dir);
+        let req = ThumbnailRequest {
+            url: options.url,
+            auth_token: options.auth_token,
+            cache_key: options.cache_key,
+        };
+        Later::new(async move {
+            let outcome = fetch_thumbnail_async(base_dir, req).await;
+            Ok::<_, JsError>(ThumbnailResult {
+                ok: outcome.ok,
+                file_url: outcome.file_url,
+                from_cache: outcome.from_cache,
                 message: outcome.message,
             })
         })

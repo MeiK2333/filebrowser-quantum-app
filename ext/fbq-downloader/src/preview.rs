@@ -221,7 +221,7 @@ fn walk_boxes(
     Ok(())
 }
 
-fn to_file_url(path: &Path) -> String {
+pub(crate) fn to_file_url(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
     let mut encoded = String::with_capacity(raw.len() + 8);
     for byte in raw.as_bytes() {
