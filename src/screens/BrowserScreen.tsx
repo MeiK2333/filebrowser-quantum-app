@@ -37,7 +37,13 @@ import {
   refreshDownloads,
   toLocalFileUrl,
 } from "../downloads";
-import { activeUploadCount, retryUploadTask, runPickerUploads, uploadTasks } from "../uploads";
+import {
+  activeUploadCount,
+  retryUploadTask,
+  runPickerUploads,
+  type UploadTask,
+  uploadTasks,
+} from "../uploads";
 import type {
   AppPreferences,
   ResourceItem,
@@ -598,6 +604,24 @@ export function BrowserScreen(props: BrowserScreenProps) {
       siblings: completedSiblings.map(toItem),
       localDownload: toLocalInfo(task),
       localSiblingsByName,
+    });
+  };
+
+  const handleOpenUploadPreview = (task: UploadTask, completedSiblings: UploadTask[]) => {
+    const toItem = (t: UploadTask): ResourceItem => ({
+      name: t.fileName,
+      size: t.size,
+      type: t.mimeType,
+      modified: t.completedAt ? new Date(t.completedAt).toISOString() : undefined,
+      path: t.remotePath,
+      source: t.source,
+      isDir: false,
+    });
+    previewTarget.set({
+      source: task.source,
+      dirPath: parentPath(task.remotePath),
+      item: toItem(task),
+      siblings: completedSiblings.map(toItem),
     });
   };
 
@@ -1338,9 +1362,11 @@ export function BrowserScreen(props: BrowserScreenProps) {
       {/* TAB 2: UPLOADS */}
       <If when={activeTab() === "uploads"}>
         <UploadsView
+          client={props.client}
           canCreate={() => creatableScopes().length > 0}
           onPickFiles={() => uploadPickPending.set("files")}
           onPickImages={() => uploadPickPending.set("images")}
+          onPreviewTask={handleOpenUploadPreview}
           onRetryTasks={handleRetryUploadTasks}
           onSelectModeChange={(active) => uploadsSelectMode.set(active)}
           onToast={props.onToast}

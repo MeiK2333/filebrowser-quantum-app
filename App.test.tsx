@@ -1184,6 +1184,270 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     });
     expect(app.shows("id:item-thumb-retry.mp4-badge")).toBe(true);
   });
+
+  test("shows server thumbnails only for completed image uploads in the uploads tab", async () => {
+    const thumbCalls: { url: string; authToken?: string | null; cacheKey: string }[] = [];
+    const thumbDataUri = `data:image/svg+xml,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="black"/></svg>',
+    )}`;
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: {
+            name: "ROMS",
+            path: "/",
+            source: "ROMS",
+            type: "directory",
+            size: 4096,
+            folders: [],
+            files: [],
+          },
+        },
+        "POST http://192.168.3.10:8080/api/resources*": (req) => {
+          if (decodeURIComponent(req.url).includes("fail.jpg")) {
+            return { status: 500, body: { message: "upload rejected" } };
+          }
+          return { status: 200, body: "ok" };
+        },
+      },
+      modules: {
+        "fbq-downloader": {
+          "LocalFiles.fetchThumbnail": (options: {
+            url: string;
+            authToken?: string | null;
+            cacheKey: string;
+          }) => {
+            thumbCalls.push(options);
+            return {
+              ok: true,
+              fileUrl: thumbDataUri,
+              fromCache: false,
+              message: null,
+            };
+          },
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("id:browser-screen");
+
+    // 1. Successful image upload -> server preview loads after completion.
+    app.onPick(() => [
+      {
+        name: "shot.jpg",
+        type: "image/jpeg",
+        data: new TextEncoder().encode("fake-jpeg-bytes-for-upload-test"),
+      },
+    ]);
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-upload-file-btn");
+    await app.press("id:create-upload-file-btn");
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:ul-thumb-shot.jpg");
+    await app.waitUntil(() => app.texts("id:ul-thumb-shot.jpg").join("") === "");
+    expect(app.shows("id:ul-thumb-shot.jpg-badge")).toBe(false);
+    expect(thumbCalls.length).toBe(1);
+    expect(thumbCalls[0].url).toContain("shot.jpg");
+    expect(thumbCalls[0].url).not.toContain("auth=");
+    expect(thumbCalls[0].authToken).toBe("mock-jwt-token");
+
+    // 2. Failed image upload and completed non-image upload keep labels without fetching.
+    app.onPick(() => [
+      {
+        name: "fail.jpg",
+        type: "image/jpeg",
+        data: new TextEncoder().encode("will-fail-upload"),
+      },
+      {
+        name: "notes.txt",
+        type: "text/plain",
+        data: new TextEncoder().encode("plain text upload"),
+      },
+    ]);
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:top-create-btn");
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-upload-file-btn");
+    await app.press("id:create-upload-file-btn");
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:ul-thumb-fail.jpg");
+    await app.waitFor("id:ul-thumb-notes.txt");
+    await app.waitUntil(() => app.texts("id:ul-item-fail.jpg").join("").includes("失败"));
+    expect(app.texts("id:ul-thumb-fail.jpg").join("")).toBe("JPG");
+    expect(app.texts("id:ul-thumb-notes.txt").join("")).toBe("TXT");
+    expect(thumbCalls.length).toBe(1);
+  });
+
+  test("opens preview on completed upload row tap, guards incomplete and multi-select taps", async () => {
+    const thumbDataUri = `data:image/svg+xml,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="black"/></svg>',
+    )}`;
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": (req) => {
+          const url = new URL(req.url);
+          const p = url.searchParams.get("path") || "/";
+          if (url.searchParams.get("content") === "true") {
+            return {
+              status: 200,
+              body: {
+                name: p.replace(/^.*\//, ""),
+                path: p,
+                source: "ROMS",
+                type: "text/plain",
+                size: 20,
+                content: "uploaded doc content",
+              },
+            };
+          }
+          return {
+            status: 200,
+            body: {
+              name: "ROMS",
+              path: "/",
+              source: "ROMS",
+              type: "directory",
+              size: 4096,
+              folders: [],
+              files: [],
+            },
+          };
+        },
+        "POST http://192.168.3.10:8080/api/resources*": (req) => {
+          if (decodeURIComponent(req.url).includes("fail.jpg")) {
+            return { status: 500, body: { message: "upload rejected" } };
+          }
+          return { status: 200, body: "ok" };
+        },
+      },
+      modules: {
+        "fbq-downloader": {
+          "LocalFiles.fetchThumbnail": () => ({
+            ok: true,
+            fileUrl: thumbDataUri,
+            fromCache: false,
+            message: null,
+          }),
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("id:browser-screen");
+
+    const rowText = (name: string) => app.texts(`id:ul-item-${name}`).join("");
+    const isSettled = (name: string) =>
+      !rowText(name).includes("排队中") && !rowText(name).includes("上传中");
+
+    // Batch 1: two completed images.
+    app.onPick(() => [
+      {
+        name: "alpha.jpg",
+        type: "image/jpeg",
+        data: new TextEncoder().encode("alpha-jpeg-bytes"),
+      },
+      {
+        name: "beta.jpg",
+        type: "image/jpeg",
+        data: new TextEncoder().encode("beta-jpeg-bytes"),
+      },
+    ]);
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-upload-file-btn");
+    await app.press("id:create-upload-file-btn");
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:ul-item-alpha.jpg");
+    await app.waitUntil(() => isSettled("alpha.jpg") && isSettled("beta.jpg"));
+
+    // Batch 2: one failed image and one completed text file.
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:top-create-btn");
+    app.onPick(() => [
+      {
+        name: "fail.jpg",
+        type: "image/jpeg",
+        data: new TextEncoder().encode("fail-jpeg-bytes"),
+      },
+      {
+        name: "doc.txt",
+        type: "text/plain",
+        data: new TextEncoder().encode("uploaded doc content"),
+      },
+    ]);
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-upload-file-btn");
+    await app.press("id:create-upload-file-btn");
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:ul-item-alpha.jpg");
+    await app.waitFor("id:ul-item-fail.jpg");
+    await app.waitFor("id:ul-item-doc.txt");
+    await app.waitUntil(() => isSettled("fail.jpg") && isSettled("doc.txt"));
+    expect(rowText("fail.jpg")).toContain("失败");
+
+    // Tapping a failed task shows a toast and does not open the preview modal.
+    await app.press("id:ul-item-fail.jpg");
+    expect(app.shows("id:preview-modal")).toBe(false);
+    expect(
+      app.texts().some((t) => t.includes("文件尚未上传完成，完成后可预览")),
+    ).toBe(true);
+
+    // Tapping a completed image opens PreviewModal with only completed images as siblings (2, not 3).
+    await app.press("id:ul-item-alpha.jpg");
+    await app.waitFor("id:preview-modal");
+    expect(app.texts().some((t) => t === "1 / 2" || t === "2 / 2")).toBe(true);
+    const beforeCounter = app.texts().find((t) => t === "1 / 2" || t === "2 / 2");
+    await app.press("上一张");
+    await app.waitUntil(() => {
+      const now = app.texts().find((t) => t === "1 / 2" || t === "2 / 2");
+      return now !== undefined && now !== beforeCounter;
+    });
+    await app.press("id:preview-close-btn");
+    await app.waitUntil(() => !app.shows("id:preview-modal"));
+
+    // Completed text upload opens the editor with the server content.
+    await app.press("id:ul-item-doc.txt");
+    await app.waitFor("id:text-editor-input");
+    expect(app.value("id:text-editor-input")).toBe("uploaded doc content");
+    await app.press("id:preview-close-btn");
+    await app.waitUntil(() => !app.shows("id:preview-modal"));
+
+    // In multi-select mode, row taps toggle selection instead of opening preview.
+    await app.longPress("id:ul-item-alpha.jpg");
+    await app.waitFor("id:uploads-batch-bar");
+    await app.press("id:ul-item-alpha.jpg");
+    expect(app.shows("id:preview-modal")).toBe(false);
+    await app.press("id:uploads-batch-cancel-btn");
+  });
 });
 
 describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {

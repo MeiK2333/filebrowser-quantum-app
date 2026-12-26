@@ -1,4 +1,10 @@
-import { batch, computed, List, signal, Text, View } from "nsh";
+import { batch, computed, effect, List, signal, Text, View } from "nsh";
+import type { FileBrowserClient } from "../api";
+import {
+  cachedThumbnailUrl,
+  isThumbnailFailed,
+  requestThumbnail,
+} from "../thumbnails";
 import {
   removeUploadTask,
   removeUploadTasksBatch,
@@ -33,9 +39,11 @@ const FILTER_OPTIONS: readonly TabOption<UploadFilter>[] = [
 ];
 
 export interface UploadsViewProps {
+  client: () => FileBrowserClient;
   canCreate: () => boolean;
   onPickFiles: () => void;
   onPickImages: () => void;
+  onPreviewTask: (task: UploadTask, completedSiblings: UploadTask[]) => void;
   onRetryTasks: (ids: string[]) => void;
   onSelectModeChange?: (active: boolean) => void;
   onToast: (message: string, tone?: ToastTone) => void;
@@ -56,6 +64,51 @@ function statusBadgeMeta(task: UploadTask): { label: string; tone: BadgeTone } |
     case "failed":
       return { label: "失败", tone: "destructive" };
   }
+}
+
+/**
+ * Completed image upload tasks load their server preview via the native Bearer cache.
+ * Queued, uploading, failed, and non-image tasks keep the extension label without requests.
+ */
+function UploadThumbnail(props: { task: () => UploadTask; client: () => FileBrowserClient }) {
+  const category = () =>
+    getFileCategory({
+      name: props.task().fileName,
+      type: props.task().mimeType,
+      isDir: false,
+    });
+
+  const entry = computed(() => {
+    const task = props.task();
+    if (task.status !== "completed" || category() !== "image") return null;
+    const cli = props.client();
+    return {
+      key: `upload-v1|${task.source}|${task.remotePath}|${task.size}|${task.id}`,
+      url: cli.previewUrl(task.source, task.remotePath, "small"),
+      token: cli.token,
+    };
+  });
+
+  effect(() => {
+    const e = entry();
+    if (!e || isThumbnailFailed(e.key)) return;
+    requestThumbnail({ key: e.key, url: e.url, authToken: e.token });
+  });
+
+  const previewUrl = () => {
+    const e = entry();
+    return e ? cachedThumbnailUrl(e.key) : null;
+  };
+
+  return (
+    <CategoryThumbnail
+      category={category()}
+      name={props.task().fileName}
+      previewUrl={previewUrl()}
+      size="md"
+      testID={`ul-thumb-${props.task().fileName}`}
+    />
+  );
 }
 
 export function UploadsView(props: UploadsViewProps) {
@@ -86,6 +139,18 @@ export function UploadsView(props: UploadsViewProps) {
     );
   };
 
+  const handleRowPress = (task: UploadTask) => {
+    if (selectMode()) {
+      if (isSelectable(task)) toggleSelect(task.id);
+      return;
+    }
+    if (task.status !== "completed") {
+      props.onToast("文件尚未上传完成，完成后可预览", "warning");
+      return;
+    }
+    props.onPreviewTask(task, completedTasks());
+  };
+
   const filteredTasks = computed<UploadTask[]>(() => {
     const all = uploadTasks();
     const f = filter();
@@ -101,6 +166,9 @@ export function UploadsView(props: UploadsViewProps) {
     return all;
   });
 
+  const completedTasks = computed<UploadTask[]>(() =>
+    uploadTasks().filter((t) => t.status === "completed"),
+  );
   const selectableFiltered = computed(() => filteredTasks().filter(isSelectable));
   const allSelected = computed(
     () =>
@@ -183,12 +251,6 @@ export function UploadsView(props: UploadsViewProps) {
         {(task) => {
           const badge = () => statusBadgeMeta(task());
           const isSelected = () => selectedIds().includes(task().id);
-          const cat = () =>
-            getFileCategory({
-              name: task().fileName,
-              type: task().mimeType,
-              isDir: false,
-            });
           const metaLine = () => {
             if (task().status === "uploading") {
               const uploaded = Math.max(0, task().uploadedBytes ?? 0);
@@ -226,16 +288,14 @@ export function UploadsView(props: UploadsViewProps) {
                   testID={`ul-item-${task().fileName}`}
                   accessibilityLabel={task().fileName}
                   selected={selectMode() && isSelected()}
-                  onPress={() => {
-                    if (selectMode() && isSelectable(task())) toggleSelect(task().id);
-                  }}
+                  onPress={() => handleRowPress(task())}
                   onLongPress={() => {
                     if (!selectMode() && isSelectable(task())) enterSelectMode(task().id);
                   }}
                   class="flex-1"
                 >
                   <View class="flex-row items-center gap-3">
-                    <CategoryThumbnail category={cat()} name={task().fileName} size="md" />
+                    <UploadThumbnail task={task} client={props.client} />
                     <View class="flex-1 min-w-0 gap-1">
                       <View class="flex-row items-center gap-1.5">
                         <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
