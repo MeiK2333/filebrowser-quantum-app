@@ -38,8 +38,8 @@ export function SegmentedTabs<T extends string = string>(props: SegmentedTabsPro
         <Tabs
           orientation="horizontal"
           accessibilityLabel={props.accessibilityLabel}
-          class={`flex-row items-center rounded-(--radius) border border-border bg-muted/60 p-1 ${props.class ?? ""}`}
-          indicatorClass="inset-y-1 rounded-(--radius-sm) bg-card shadow-xs"
+          class={`flex-row items-center rounded-(--radius) ${props.class ?? ""}`}
+          indicatorClass="inset-y-0 rounded-(--radius-sm) bg-card shadow-xs"
         >
           <Each of={props.options} key={(o) => o.value}>
             {(opt) => (
