@@ -588,20 +588,32 @@ describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {
     await app.press("id:sheet-download-btn");
     await app.press("id:nav-tab-downloads");
     await app.waitFor("id:downloads-view", { timeout: 8000 });
-    await app.waitFor(`id:dl-preview-${dlFileName}`, { timeout: 10000 });
+    await app.waitFor(`id:dl-more-${dlFileName}`, { timeout: 10000 });
+    await app.waitUntil(
+      () =>
+        !app.shows(`id:dl-pause-${dlFileName}`) &&
+        !app.shows(`id:dl-resume-${dlFileName}`),
+      { timeout: 10000 },
+    );
+    expect(app.shows(`id:dl-preview-${dlFileName}`)).toBe(false);
+    expect(app.shows(`id:dl-delete-${dlFileName}`)).toBe(false);
 
-    // Offline in-app preview of downloaded text file
-    await app.press(`id:dl-preview-${dlFileName}`);
+    // Offline in-app preview of downloaded text file via item action sheet
+    await app.press(`id:dl-more-${dlFileName}`);
+    await app.waitFor("id:dl-sheet-preview-btn", { timeout: 8000 });
+    await app.press("id:dl-sheet-preview-btn");
     await app.waitFor("id:text-editor-input", { timeout: 8000 });
     expect(app.value("id:text-editor-input")).toContain("Hello FileBrowser Quantum!");
     expect(app.texts().some((t) => t.includes("本地离线"))).toBe(true);
     await app.press("id:preview-close-btn");
     await app.waitUntil(() => !app.shows("id:text-editor-input"));
 
-    // Delete downloaded task + local file
+    // Delete downloaded task + local file via item action sheet
     app.onDialog(() => "删除记录和文件");
-    await app.press(`id:dl-delete-${dlFileName}`);
-    await app.waitUntil(() => !app.shows(`id:dl-preview-${dlFileName}`), { timeout: 8000 });
+    await app.press(`id:dl-more-${dlFileName}`);
+    await app.waitFor("id:dl-sheet-delete-btn", { timeout: 8000 });
+    await app.press("id:dl-sheet-delete-btn");
+    await app.waitUntil(() => !app.shows(`id:dl-more-${dlFileName}`), { timeout: 8000 });
     await app.press("id:nav-tab-home");
     await app.waitFor("id:home-view", { timeout: 8000 });
 

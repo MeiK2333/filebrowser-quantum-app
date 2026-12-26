@@ -4,7 +4,6 @@ import type { DownloadTask } from "fbq-downloader";
 import {
   activeDownloadCount,
   cancelDownload,
-  clearCompletedDownloads,
   downloadTasks,
   openDownloadedExternally,
   pauseAllDownloads,
@@ -56,7 +55,7 @@ export interface DownloadsModalProps {
   onToast: (message: string, tone?: ToastTone) => void;
 }
 
-function statusBadgeMeta(task: DownloadTask): { label: string; tone: BadgeTone } {
+function statusBadgeMeta(task: DownloadTask): { label: string; tone: BadgeTone } | null {
   if (task.fileMissing) {
     return { label: "文件缺失", tone: "warning" };
   }
@@ -68,7 +67,7 @@ function statusBadgeMeta(task: DownloadTask): { label: string; tone: BadgeTone }
     case "paused":
       return { label: "已暂停", tone: "warning" };
     case "completed":
-      return { label: "已完成", tone: "success" };
+      return null;
     case "failed":
       return { label: "失败", tone: "destructive" };
     case "canceled":
@@ -156,10 +155,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
 
   const hasPausedOrFailed = computed(() =>
     downloadTasks().some((t) => t.status === "paused" || t.status === "failed"),
-  );
-
-  const hasClearable = computed(() =>
-    downloadTasks().some((t) => t.status === "completed" || t.status === "canceled"),
   );
 
   const toggleSelect = (id: string) => {
@@ -273,25 +268,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
     );
   };
 
-  const confirmClearCompleted = async () => {
-    const result = await AlertDialog.show({
-      title: "清空已完成与已取消任务？",
-      description: "可选择仅清空记录，或同时删除所有已完成下载的本地文件。",
-      actions: [
-        { id: "cancel", label: "取消", role: "cancel" },
-        { id: "records", label: "仅清空记录", role: "default" },
-        { id: "both", label: "清空并删除文件", role: "destructive" },
-      ],
-    });
-    if (result.action === "both") {
-      const n = clearCompletedDownloads(true);
-      props.onToast(`已清空 ${n} 项并释放本地空间`);
-    } else if (result.action === "records") {
-      const n = clearCompletedDownloads(false);
-      props.onToast(`已清空 ${n} 条下载记录`);
-    }
-  };
-
   const taskThumbnailUrl = (task: DownloadTask) => {
     if (task.status !== "completed" || task.fileMissing) return null;
     const cat = getFileCategory({ name: task.fileName, type: task.mimeType, isDir: false });
@@ -362,7 +338,7 @@ export function DownloadsModal(props: DownloadsModalProps) {
         <If
           when={
             !selectMode() &&
-            (activeDownloadCount() > 0 || hasPausedOrFailed() || hasClearable())
+            (activeDownloadCount() > 0 || hasPausedOrFailed())
           }
         >
           <Scroll
@@ -395,16 +371,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
                   const n = resumeAllDownloads(props.authToken());
                   if (n > 0) props.onToast(`已继续 ${n} 个任务`);
                 }}
-              />
-            </If>
-            <If when={hasClearable()}>
-              <Button
-                testID="downloads-clear-completed-btn"
-                variant="outline"
-                size="sm"
-                leadingIcon="trash"
-                label="清空已完成"
-                onPress={() => void confirmClearCompleted()}
               />
             </If>
           </Scroll>
@@ -478,7 +444,9 @@ export function DownloadsModal(props: DownloadsModalProps) {
                           <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
                             {task().fileName}
                           </Text>
-                          <Badge label={badge().label} tone={badge().tone} />
+                          <If when={badge()}>
+                            {(b) => <Badge label={b().label} tone={b().tone} />}
+                          </If>
                         </View>
 
                         <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
@@ -521,7 +489,7 @@ export function DownloadsModal(props: DownloadsModalProps) {
                 </If>
 
                 {/* Inline Quick Action Row */}
-                <If when={!selectMode()}>
+                <If when={!selectMode() && task().status !== "completed"}>
                   <View class="flex-row items-center justify-end gap-2">
                     <If when={task().status === "downloading" || task().status === "queued"}>
                       <Button
@@ -556,35 +524,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
                         leadingIcon={task().status === "paused" ? "play" : "rotateCw"}
                         label={task().status === "paused" ? "继续" : "重试"}
                         onPress={() => resumeDownload(task().id, props.authToken())}
-                      />
-                      <Button
-                        testID={`dl-delete-${task().fileName}`}
-                        variant="danger-soft"
-                        size="sm"
-                        leadingIcon="trash"
-                        label="删除"
-                        onPress={() => void confirmDeleteSingle(task())}
-                      />
-                    </If>
-
-                    <If when={task().status === "completed"}>
-                      <If when={!task().fileMissing}>
-                        <Button
-                          testID={`dl-preview-${task().fileName}`}
-                          variant="secondary"
-                          size="sm"
-                          leadingIcon="eye"
-                          label="预览"
-                          onPress={() => handleOpenInAppOrExternal(task())}
-                        />
-                      </If>
-                      <Button
-                        testID={`dl-delete-${task().fileName}`}
-                        variant="danger-soft"
-                        size="sm"
-                        leadingIcon="trash"
-                        label="删除"
-                        onPress={() => void confirmDeleteSingle(task())}
                       />
                     </If>
                   </View>
@@ -667,6 +606,7 @@ export function DownloadsModal(props: DownloadsModalProps) {
 
                 <If when={task().status === "completed" && !task().fileMissing}>
                   <SheetActionItem
+                    testID="dl-sheet-preview-btn"
                     icon="eye"
                     label="应用内预览"
                     onPress={() => {

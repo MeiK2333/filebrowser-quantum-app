@@ -39,14 +39,14 @@ export interface UploadsViewProps {
   onToast: (message: string, tone?: ToastTone) => void;
 }
 
-function statusBadgeMeta(task: UploadTask): { label: string; tone: BadgeTone } {
+function statusBadgeMeta(task: UploadTask): { label: string; tone: BadgeTone } | null {
   switch (task.status) {
     case "uploading":
       return { label: "上传中", tone: "primary" };
     case "queued":
       return { label: "排队中", tone: "neutral" };
     case "completed":
-      return { label: "已完成", tone: "success" };
+      return null;
     case "failed":
       return { label: "失败", tone: "destructive" };
   }
@@ -159,7 +159,9 @@ export function UploadsView(props: UploadsViewProps) {
                     <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
                       {task().fileName}
                     </Text>
-                    <Badge label={badge().label} tone={badge().tone} />
+                    <If when={badge()}>
+                      {(b) => <Badge label={b().label} tone={b().tone} />}
+                    </If>
                   </View>
                   <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
                     {metaLine()}
