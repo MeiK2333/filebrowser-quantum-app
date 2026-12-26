@@ -521,6 +521,11 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     expect(uploaded[0].authToken).toBe("mock-jwt-token");
     expect(uploaded[0].contentType).toBe("image/png");
     await app.waitFor("text:icon.png");
+
+    // Verify shared upload is recorded in the Uploads management tab
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:uploads-view");
+    expect(app.texts()).toContain("icon.png");
   });
 });
 

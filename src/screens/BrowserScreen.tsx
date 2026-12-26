@@ -1604,6 +1604,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
       <ShareUploadModal
         files={() => props.pendingSharedFiles?.() ?? []}
         client={() => props.client()}
+        serverName={() => props.profile().name}
         scopes={scopes}
         initialSource={currentSource}
         initialPath={currentPath}

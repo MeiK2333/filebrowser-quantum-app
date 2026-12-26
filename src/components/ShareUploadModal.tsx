@@ -1,9 +1,9 @@
-import { LocalFiles } from "fbq-downloader";
 import { batch, computed, effect, List, Scroll, signal, Text, View } from "nsh";
 import { Haptics } from "nsh/mobile";
 import { ApiError, type FileBrowserClient } from "../api";
 import type { IncomingSharedFile } from "../store";
 import type { ResourceItem, ScopeInfo } from "../types";
+import { runSharedFileUploads } from "../uploads";
 import {
   Banner,
   Button,
@@ -38,6 +38,7 @@ export interface ShareUploadResult {
 export interface ShareUploadModalProps {
   files: () => IncomingSharedFile[];
   client: () => FileBrowserClient;
+  serverName: () => string;
   scopes: () => ScopeInfo[];
   initialSource: () => string;
   initialPath: () => string;
@@ -186,46 +187,30 @@ export function ShareUploadModal(props: ShareUploadModalProps) {
       error.set(null);
     });
 
-    let okCount = 0;
-    let failCount = 0;
-    let lastError = "";
-
-    for (let i = 0; i < queue.length; i++) {
-      const entry = queue[i];
-      uploadProgress.set(`正在上传 (${i + 1}/${queue.length})：${entry.name}`);
-      try {
-        const dest = joinPath(targetPath, entry.name);
-        const url = props.client().uploadUrl(targetSource, dest, overwrite());
-        const res = await LocalFiles.uploadFile({
-          localPath: entry.path,
-          url,
-          authToken: props.client().token || undefined,
-          contentType: entry.mimeType || "application/octet-stream",
-        });
-        if (res.ok) {
-          okCount += 1;
-          props.onRemoveFile(entry.path);
-        } else if (res.status === 401) {
-          batch(() => {
-            uploading.set(false);
-            uploadProgress.set(null);
-          });
-          props.onDisconnect("登录会话已过期，请重新登录。");
-          return;
-        } else {
-          failCount += 1;
-          lastError = res.message || `HTTP ${res.status}`;
-        }
-      } catch (err) {
-        failCount += 1;
-        lastError = err instanceof Error ? err.message : String(err);
-      }
-    }
+    const { okCount, failCount, lastError, authExpired } = await runSharedFileUploads({
+      client: props.client(),
+      serverName: props.serverName(),
+      source: targetSource,
+      dirPath: targetPath,
+      overwrite: overwrite(),
+      files: queue,
+      onFileProgress: (idx, total, name) => {
+        uploadProgress.set(`正在上传 (${idx + 1}/${total})：${name}`);
+      },
+      onFileSuccess: (localPath) => {
+        props.onRemoveFile(localPath);
+      },
+      onAuthExpired: (reason) => {
+        props.onDisconnect(reason);
+      },
+    });
 
     batch(() => {
       uploading.set(false);
       uploadProgress.set(null);
     });
+
+    if (authExpired) return;
 
     if (failCount === 0) {
       Haptics.notification("success");

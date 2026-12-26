@@ -1,3 +1,4 @@
+import { LocalFiles } from "fbq-downloader";
 import { computed, signal } from "nsh";
 import { ApiError, type FileBrowserClient } from "./api";
 import { showToast } from "./ui";
@@ -20,8 +21,12 @@ export interface UploadTask {
   retryable: boolean;
 }
 
+type RetrySource =
+  | { kind: "picker"; file: File }
+  | { kind: "local"; localPath: string; overwrite: boolean };
+
 const _uploadTasks = signal<UploadTask[]>([]);
-const _retryFiles = new Map<string, File>();
+const _retrySources = new Map<string, RetrySource>();
 let nextUploadSeq = 1;
 
 /** Reactive list of all in-session upload tasks (newest first). */
@@ -75,7 +80,7 @@ export async function runPickerUploads(params: {
       createdAt: now,
       retryable: true,
     };
-    _retryFiles.set(id, entry.file);
+    _retrySources.set(id, { kind: "picker", file: entry.file });
     return { task, file: entry.file };
   });
 
@@ -93,7 +98,7 @@ export async function runPickerUploads(params: {
         contentType: task.mimeType,
       });
       okCount += 1;
-      _retryFiles.delete(task.id);
+      _retrySources.delete(task.id);
       updateTask(task.id, {
         status: "completed",
         completedAt: Date.now(),
@@ -126,7 +131,113 @@ export async function runPickerUploads(params: {
   }
 }
 
-/** Retries a failed upload task if its original File handle is still available. */
+export interface SharedUploadBatchResult {
+  okCount: number;
+  failCount: number;
+  lastError: string;
+  authExpired: boolean;
+}
+
+/**
+ * Enqueues and streams externally shared local files via `LocalFiles.uploadFile`
+ * while tracking every task in the Uploads tab (including retry support).
+ */
+export async function runSharedFileUploads(params: {
+  client: FileBrowserClient;
+  serverName: string;
+  source: string;
+  dirPath: string;
+  overwrite: boolean;
+  files: { path: string; name: string; size: number | null; mimeType: string }[];
+  onFileProgress?: (index: number, total: number, name: string) => void;
+  onFileSuccess?: (localPath: string) => void;
+  onAuthExpired: (reason: string) => void;
+}): Promise<SharedUploadBatchResult> {
+  const {
+    client,
+    serverName,
+    source,
+    dirPath,
+    overwrite,
+    files,
+    onFileProgress,
+    onFileSuccess,
+    onAuthExpired,
+  } = params;
+  if (files.length === 0) {
+    return { okCount: 0, failCount: 0, lastError: "", authExpired: false };
+  }
+
+  const now = Date.now();
+  const created = files.map((entry) => {
+    const id = `up_${now}_${nextUploadSeq++}`;
+    const remotePath = joinPath(dirPath, entry.name);
+    const task: UploadTask = {
+      id,
+      fileName: entry.name,
+      size: entry.size ?? 0,
+      mimeType: entry.mimeType || "application/octet-stream",
+      source,
+      remotePath,
+      serverName,
+      status: "queued",
+      createdAt: now,
+      retryable: true,
+    };
+    _retrySources.set(id, { kind: "local", localPath: entry.path, overwrite });
+    return { task, entry };
+  });
+
+  _uploadTasks.update((prev) => [...created.map((c) => c.task).reverse(), ...prev]);
+
+  let okCount = 0;
+  let failCount = 0;
+  let lastError = "";
+
+  for (let i = 0; i < created.length; i++) {
+    const { task, entry } = created[i];
+    onFileProgress?.(i, created.length, entry.name);
+    updateTask(task.id, { status: "uploading", error: undefined });
+    try {
+      const url = client.uploadUrl(task.source, task.remotePath, overwrite);
+      const res = await LocalFiles.uploadFile({
+        localPath: entry.path,
+        url,
+        authToken: client.token || undefined,
+        contentType: task.mimeType,
+      });
+      if (res.ok) {
+        okCount += 1;
+        _retrySources.delete(task.id);
+        updateTask(task.id, {
+          status: "completed",
+          completedAt: Date.now(),
+          retryable: false,
+        });
+        onFileSuccess?.(entry.path);
+      } else if (res.status === 401) {
+        updateTask(task.id, { status: "failed", error: "登录会话已过期" });
+        for (let j = i + 1; j < created.length; j++) {
+          updateTask(created[j].task.id, { status: "failed", error: "登录会话已过期" });
+        }
+        onAuthExpired("登录会话已过期，请重新登录。");
+        return { okCount, failCount: failCount + 1, lastError: "登录会话已过期", authExpired: true };
+      } else {
+        failCount += 1;
+        lastError = res.message || `HTTP ${res.status}`;
+        updateTask(task.id, { status: "failed", error: lastError });
+      }
+    } catch (err) {
+      failCount += 1;
+      lastError = err instanceof Error ? err.message : String(err);
+      updateTask(task.id, { status: "failed", error: lastError || "上传失败" });
+    }
+  }
+
+  return { okCount, failCount, lastError, authExpired: false };
+}
+
+/** Retries a failed upload task if its original File handle or local path is still available. */
 export async function retryUploadTask(params: {
   id: string;
   client: FileBrowserClient;
@@ -135,19 +246,35 @@ export async function retryUploadTask(params: {
 }): Promise<void> {
   const { id, client, onAuthExpired, onDirectoryMutated } = params;
   const task = _uploadTasks().find((t) => t.id === id);
-  const file = _retryFiles.get(id);
-  if (!task || !file) {
+  const src = _retrySources.get(id);
+  if (!task || !src) {
     showToast("无法重试该上传任务，请重新选择文件", "warning");
     return;
   }
 
   updateTask(id, { status: "uploading", error: undefined });
   try {
-    await client.uploadFile(task.source, task.remotePath, file, {
-      override: true,
-      contentType: task.mimeType,
-    });
-    _retryFiles.delete(id);
+    if (src.kind === "picker") {
+      await client.uploadFile(task.source, task.remotePath, src.file, {
+        override: true,
+        contentType: task.mimeType,
+      });
+    } else {
+      const url = client.uploadUrl(task.source, task.remotePath, src.overwrite);
+      const res = await LocalFiles.uploadFile({
+        localPath: src.localPath,
+        url,
+        authToken: client.token || undefined,
+        contentType: task.mimeType,
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          throw new ApiError(401, "登录会话已过期");
+        }
+        throw new Error(res.message || `HTTP ${res.status}`);
+      }
+    }
+    _retrySources.delete(id);
     updateTask(id, {
       status: "completed",
       completedAt: Date.now(),
@@ -171,7 +298,7 @@ export async function retryUploadTask(params: {
 
 /** Removes a single upload task record. */
 export function removeUploadTask(id: string): void {
-  _retryFiles.delete(id);
+  _retrySources.delete(id);
   _uploadTasks.update((list) => list.filter((t) => t.id !== id));
 }
 
@@ -182,7 +309,7 @@ export function clearFinishedUploads(): number {
     const kept: UploadTask[] = [];
     for (const item of list) {
       if (item.status === "completed" || item.status === "failed") {
-        _retryFiles.delete(item.id);
+        _retrySources.delete(item.id);
         removed += 1;
       } else {
         kept.push(item);
