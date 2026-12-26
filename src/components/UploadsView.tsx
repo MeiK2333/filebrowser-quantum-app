@@ -1,8 +1,6 @@
 import { computed, List, Scroll, signal, Text, View } from "nsh";
 import {
-  activeUploadCount,
   clearFinishedUploads,
-  completedUploadCount,
   removeUploadTask,
   uploadTasks,
   type UploadTask,
@@ -73,15 +71,6 @@ export function UploadsView(props: UploadsViewProps) {
     uploadTasks().some((t) => t.status === "completed" || t.status === "failed"),
   );
 
-  const headerSubtitle = () => {
-    const active = activeUploadCount();
-    const done = completedUploadCount();
-    const parts: string[] = [];
-    if (active > 0) parts.push(`进行中 ${active}`);
-    if (done > 0) parts.push(`已完成 ${done}`);
-    return parts.join(" · ");
-  };
-
   return (
     <View testID="uploads-view" class="flex-1 bg-background min-h-0">
       {/* Top Header */}
@@ -89,11 +78,6 @@ export function UploadsView(props: UploadsViewProps) {
         <Text role="header" class="line-clamp-1 text-base font-bold text-foreground">
           上传管理
         </Text>
-        <If when={headerSubtitle() !== ""}>
-          <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
-            {headerSubtitle()}
-          </Text>
-        </If>
       </View>
 
       {/* Filter Tabs */}
@@ -158,11 +142,6 @@ export function UploadsView(props: UploadsViewProps) {
           <EmptyState
             icon="upload"
             title={filter() === "all" ? "暂无上传任务" : "当前分类下没有任务"}
-            description={
-              filter() === "all"
-                ? "点击上方按钮，选择目标目录后上传文件或相册图片"
-                : undefined
-            }
           />
         }
       >
@@ -192,9 +171,6 @@ export function UploadsView(props: UploadsViewProps) {
                     </Text>
                     <Badge label={badge().label} tone={badge().tone} />
                   </View>
-                  <Text class="line-clamp-1 text-xs text-muted-foreground">
-                    {`${task().source} · ${task().remotePath}`}
-                  </Text>
                   <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
                     {metaLine()}
                   </Text>

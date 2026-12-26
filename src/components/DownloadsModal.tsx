@@ -5,7 +5,6 @@ import {
   activeDownloadCount,
   cancelDownload,
   clearCompletedDownloads,
-  downloadStorageStats,
   downloadTasks,
   exportDownloadedFile,
   openDownloadedExternally,
@@ -301,17 +300,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
     }
   };
 
-  const headerSubtitle = () => {
-    const stats = downloadStorageStats();
-    const active = activeDownloadCount();
-    if (!stats) return "应用专属下载目录";
-    const parts: string[] = [];
-    if (active > 0) parts.push(`进行中 ${active}`);
-    parts.push(`已下载 ${stats.completedCount} 个`);
-    parts.push(`占用 ${formatBytes(stats.totalBytes)}`);
-    return parts.join(" · ");
-  };
-
   const taskThumbnailUrl = (task: DownloadTask) => {
     if (task.status !== "completed" || task.fileMissing) return null;
     const cat = getFileCategory({ name: task.fileName, type: task.mimeType, isDir: false });
@@ -346,9 +334,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
           <View class="flex-1 min-w-0 gap-0.5">
             <Text role="header" class="line-clamp-1 text-base font-semibold text-foreground">
               下载管理
-            </Text>
-            <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
-              {headerSubtitle()}
             </Text>
           </View>
           <If when={downloadTasks().length > 0}>
@@ -445,11 +430,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
             <EmptyState
               icon="download"
               title={filter() === "all" ? "暂无下载任务" : "当前分类下没有任务"}
-              description={
-                filter() === "all"
-                  ? "在文件列表或预览页点击下载后，文件将保存在应用专属目录中"
-                  : undefined
-              }
             />
           }
         >
@@ -508,10 +488,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
                           </Text>
                           <Badge label={badge().label} tone={badge().tone} />
                         </View>
-
-                        <Text class="line-clamp-1 text-xs text-muted-foreground">
-                          {`${task().serverName} · ${task().remotePath}`}
-                        </Text>
 
                         <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
                           {formatProgressMeta(task())}
@@ -702,9 +678,6 @@ export function DownloadsModal(props: DownloadsModalProps) {
                 <View class="border-b border-border pb-3 mb-1 px-3 gap-0.5">
                   <Text role="header" class="line-clamp-1 text-base font-semibold text-foreground">
                     {task().fileName}
-                  </Text>
-                  <Text class="line-clamp-1 text-xs text-muted-foreground">
-                    {task().localPath}
                   </Text>
                 </View>
 
