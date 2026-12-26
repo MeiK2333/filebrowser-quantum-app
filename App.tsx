@@ -7,6 +7,7 @@ import {
   bootstrapApp,
   clearPendingSharedFiles,
   completeLogin,
+  connectionEpoch,
   disconnectSession,
   isAppReady,
   loginBannerError,
@@ -50,21 +51,28 @@ function App() {
           }
         >
           {(conn) => (
-            <BrowserScreen
-              profile={() => conn().profile}
-              client={() => conn().client}
-              user={() => conn().user}
-              preferences={appPreferences}
-              initialSource={conn().initialSource}
-              initialPath={conn().initialPath}
-              pendingSharedFiles={pendingSharedFiles}
-              onRemoveSharedFile={removePendingSharedFile}
-              onClearSharedFiles={clearPendingSharedFiles}
-              onUpdatePreferences={updatePreferences}
-              onLocationChange={recordLocation}
-              onDisconnect={disconnectSession}
-              onToast={showToast}
-            />
+            <Each of={[connectionEpoch()]} key={(epoch) => epoch}>
+              {() => (
+                <BrowserScreen
+                  profile={() => conn().profile}
+                  client={() => conn().client}
+                  user={() => conn().user}
+                  profiles={savedProfiles}
+                  preferences={appPreferences}
+                  initialSource={conn().initialSource}
+                  initialPath={conn().initialPath}
+                  pendingSharedFiles={pendingSharedFiles}
+                  onRemoveSharedFile={removePendingSharedFile}
+                  onClearSharedFiles={clearPendingSharedFiles}
+                  onSaveProfiles={persistProfiles}
+                  onLoginSuccess={completeLogin}
+                  onUpdatePreferences={updatePreferences}
+                  onLocationChange={recordLocation}
+                  onDisconnect={disconnectSession}
+                  onToast={showToast}
+                />
+              )}
+            </Each>
           )}
         </If>
       </If>

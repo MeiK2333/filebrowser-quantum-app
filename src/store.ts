@@ -43,6 +43,7 @@ const _ready = signal(false);
 const _profiles = signal<ServerProfile[]>([...DEFAULT_PROFILES]);
 const _preferences = signal<AppPreferences>({ ...DEFAULT_PREFERENCES });
 const _connection = signal<ActiveConnection | null>(null);
+const _connectionEpoch = signal(0);
 const _loginError = signal<string | null>(null);
 const _pendingSharedFiles = signal<IncomingSharedFile[]>([]);
 
@@ -59,6 +60,9 @@ export const appPreferences = () => _preferences();
 
 /** Active authenticated server connection, or `null` when signed out. */
 export const activeConnection = () => _connection();
+
+/** Monotonic counter bumped on each fresh login/switch so browser views remount cleanly. */
+export const connectionEpoch = () => _connectionEpoch();
 
 /** Banner error shown on the login screen after an unexpected disconnect. */
 export const loginBannerError = () => _loginError();
@@ -187,7 +191,14 @@ export function bootstrapApp(): () => void {
 
 /** Updates and persists the list of saved server profiles. */
 export async function persistProfiles(next: ServerProfile[]): Promise<void> {
-  _profiles.set(next);
+  const conn = _connection();
+  const updatedActive = conn ? next.find((p) => p.id === conn.profile.id) : undefined;
+  batch(() => {
+    _profiles.set(next);
+    if (conn && updatedActive) {
+      _connection.set({ ...conn, profile: updatedActive });
+    }
+  });
   await saveProfiles(next);
 }
 
@@ -201,6 +212,7 @@ export function completeLogin(payload: LoginSuccessPayload): void {
       client: payload.client,
       user: payload.user,
     });
+    _connectionEpoch.update((n) => n + 1);
   });
   void saveSession({
     profileId: payload.profile.id,

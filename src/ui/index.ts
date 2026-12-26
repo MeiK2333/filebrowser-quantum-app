@@ -32,6 +32,7 @@ export {
   ROW_MOTION_CLASS,
 } from "./motion";
 export { SegmentedTabs, type SegmentedTabsProps, type TabOption } from "./SegmentedTabs";
+export { Select, type SelectOption, type SelectProps } from "./Select";
 export {
   BottomSheet,
   SheetActionItem,

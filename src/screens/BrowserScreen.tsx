@@ -28,7 +28,7 @@ import { ShareModal } from "../components/ShareModal";
 import { ShareUploadModal } from "../components/ShareUploadModal";
 import { StatsView } from "../components/StatsView";
 import { UploadsView } from "../components/UploadsView";
-import type { IncomingSharedFile } from "../store";
+import type { IncomingSharedFile, LoginSuccessPayload } from "../store";
 import {
   activeDownloadCount,
   enqueueResourcesDownload,
@@ -42,6 +42,8 @@ import type {
   ScopeInfo,
   SearchResult,
   ServerProfile,
+  SortDir,
+  SortKey,
   UserInfo,
 } from "../types";
 import {
@@ -63,9 +65,10 @@ import {
   SelectableCard,
   Separator,
   SheetActionItem,
+  Switch,
   TextInput,
-  UiGalleryModal,
   type BottomNavItem,
+  type TabOption,
   type ToastTone,
 } from "../ui";
 import {
@@ -86,12 +89,15 @@ export interface BrowserScreenProps {
   profile: () => ServerProfile;
   client: () => FileBrowserClient;
   user: () => UserInfo;
+  profiles: () => ServerProfile[];
   preferences: () => AppPreferences;
   initialSource?: string;
   initialPath?: string;
   pendingSharedFiles?: () => IncomingSharedFile[];
   onRemoveSharedFile?: (path: string) => void;
   onClearSharedFiles?: () => void;
+  onSaveProfiles: (profiles: ServerProfile[]) => Promise<void>;
+  onLoginSuccess: (payload: LoginSuccessPayload) => void;
   onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
   onLocationChange: (source: string, path: string) => void;
   onDisconnect: (reason?: string) => void;
@@ -99,6 +105,13 @@ export interface BrowserScreenProps {
 }
 
 type MainTab = "home" | "uploads" | "downloads" | "stats" | "settings";
+
+const SORT_OPTIONS: readonly TabOption<SortKey>[] = [
+  { value: "name", label: "名称", testID: "home-sort-name" },
+  { value: "modified", label: "时间", testID: "home-sort-modified" },
+  { value: "size", label: "大小", testID: "home-sort-size" },
+  { value: "type", label: "类型", testID: "home-sort-type" },
+];
 
 type InputDialogMode =
   | null
@@ -145,7 +158,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
   // Sheets & Modals
   const actionItem = signal<ResourceItem | null>(null);
   const createMenuOpen = signal<boolean>(false);
-  const galleryOpen = signal<boolean>(false);
+  const sortSheetOpen = signal<boolean>(false);
   const inputDialogMode = signal<InputDialogMode>(null);
   const inputBusy = signal<boolean>(false);
   const moveCopyPending = signal<MoveCopyPending>(null);
@@ -807,6 +820,18 @@ export function BrowserScreen(props: BrowserScreenProps) {
                   })
                 }
               />
+
+              <IconButton
+                testID="home-sort-btn"
+                icon="sliders"
+                variant="secondary"
+                size="sm"
+                selected={sortSheetOpen()}
+                expanded={sortSheetOpen()}
+                hasPopup={true}
+                accessibilityLabel="排序与显示"
+                onPress={() => sortSheetOpen.set(true)}
+              />
             </View>
           </View>
 
@@ -1297,14 +1322,14 @@ export function BrowserScreen(props: BrowserScreenProps) {
         <SettingsView
           profile={props.profile}
           user={props.user}
-          scopes={scopes}
+          profiles={props.profiles}
           preferences={props.preferences}
           onUpdatePreferences={props.onUpdatePreferences}
-          onRefreshDirectory={() => {
-            switchTab("home");
-            void loadDirectory();
+          onSaveProfiles={props.onSaveProfiles}
+          onSwitchAccount={(payload) => {
+            void props.client().logout();
+            props.onLoginSuccess(payload);
           }}
-          onOpenUiGallery={() => galleryOpen.set(true)}
           onDisconnect={() => {
             void props.client().logout();
             props.onDisconnect();
@@ -1370,6 +1395,52 @@ export function BrowserScreen(props: BrowserScreenProps) {
               inputDialogMode.set({ kind: "newfile" });
             }}
           />
+        </View>
+      </BottomSheet>
+
+      {/* SORT & VISIBILITY SHEET (triggered by home header sliders button) */}
+      <BottomSheet
+        open={sortSheetOpen()}
+        accessibilityLabel="排序与显示"
+        testID="home-sort-sheet"
+        onOpenChange={(e) => sortSheetOpen.set(e.open)}
+      >
+        <View class="px-1 pb-5 pt-1 gap-4">
+          <SectionHeading title="排序与显示" />
+          <View class="gap-2">
+            <SectionHeading
+              title="排序方式"
+              trailing={
+                <Button
+                  testID="home-sort-dir-btn"
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={props.preferences().sortDir === "asc" ? "arrowUp" : "arrowDown"}
+                  label={props.preferences().sortDir === "asc" ? "升序" : "降序"}
+                  onPress={() =>
+                    props.onUpdatePreferences({
+                      sortDir: (props.preferences().sortDir === "asc" ? "desc" : "asc") as SortDir,
+                    })
+                  }
+                />
+              }
+            />
+            <SegmentedTabs
+              accessibilityLabel="排序字段"
+              options={SORT_OPTIONS}
+              value={props.preferences().sortKey}
+              onChange={(e) => props.onUpdatePreferences({ sortKey: e.value })}
+            />
+          </View>
+          <View class="flex-row items-center justify-between gap-2 pt-1">
+            <Text class="text-sm text-foreground">显示隐藏文件</Text>
+            <Switch
+              testID="home-show-hidden-switch"
+              checked={props.preferences().showHidden}
+              accessibilityLabel="显示隐藏文件"
+              onChange={(e) => props.onUpdatePreferences({ showHidden: e.checked })}
+            />
+          </View>
         </View>
       </BottomSheet>
 
@@ -1624,9 +1695,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
         onDisconnect={props.onDisconnect}
         onToast={props.onToast}
       />
-
-      {/* UI COMPONENT GALLERY MODAL */}
-      <UiGalleryModal open={galleryOpen} onClose={() => galleryOpen.set(false)} />
     </View>
   );
 }

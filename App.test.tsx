@@ -307,11 +307,15 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:nav-tab-settings");
     await app.waitFor("id:settings-view");
     await app.waitFor("id:logout-btn");
+    expect(app.texts("role:header")).toContain("账号");
+    expect(app.texts("role:header")).toContain("下载");
+    expect(app.texts("role:header")).toContain("常规");
+    expect(app.texts("role:header")).not.toContain("设置");
     await app.back();
     await app.waitFor("id:home-view");
   });
 
-  test("supports accessible labels, indeterminate select-all, unsaved-edit guard, and UI gallery", async () => {
+  test("supports accessible labels, indeterminate select-all, home sort controls, and unsaved-edit guard", async () => {
     const app = await open("./App.tsx", {
       platform: "android",
       colorScheme: "dark",
@@ -389,18 +393,30 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:preview-close-btn");
     await app.waitUntil(() => !app.shows("id:text-editor-input"));
 
-    // 4. Open UI Gallery from Settings bottom tab
+    // 4. Sort & visibility controls live on the Home tab
+    await app.press("id:home-sort-btn");
+    await app.waitFor("id:home-sort-size");
+    await app.press("id:home-sort-size");
+    await app.press("id:home-sort-dir-btn");
+    await app.press("id:home-show-hidden-switch");
+    await app.waitUntil(
+      () => JSON.parse(app.storage()["fbq.prefs.v1"] || "{}").showHidden === true,
+    );
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:home-sort-size"));
+
+    // 5. Appearance selection in Settings -> 常规
     await app.press("id:nav-tab-settings");
-    await app.waitFor("id:open-ui-gallery-btn");
-    await app.press("id:open-ui-gallery-btn");
-    await app.waitFor("id:ui-gallery-modal");
-    expect(app.texts()).toContain("界面组件预览");
-    await app.press("id:ui-gallery-close-btn");
-    await app.waitUntil(() => !app.shows("id:ui-gallery-modal"));
+    await app.waitFor("id:settings-view");
+    await app.waitFor("id:theme-dark");
+    await app.press("id:theme-dark");
+    expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
+    await app.press("id:theme-system");
+    expect(app.accessibility("id:theme-system")?.selected).toBe(true);
     await app.press("id:nav-tab-home");
     await app.waitFor("id:home-view");
 
-    // 5. Verify only in-app download exists in item sheet, and Downloads tab works
+    // 6. Verify only in-app download exists in item sheet, and Downloads tab works
     await app.press("id:item-more-notes.txt");
     await app.waitFor("id:sheet-download-btn");
     expect(app.shows("id:sheet-browser-download-btn")).toBe(false);
@@ -410,11 +426,191 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
 
     await app.press("id:nav-tab-downloads");
     await app.waitFor("id:downloads-view");
-    expect(app.texts()).toContain("下载管理");
+    await app.waitFor("id:dl-filter-all");
     await app.press("id:dl-filter-completed");
     await app.press("id:dl-filter-all");
     await app.press("id:nav-tab-home");
     await app.waitFor("id:home-view");
+  });
+
+  test("manages accounts and download concurrency in settings and switches accounts", async () => {
+    const dirBody = (folder: string) => ({
+      name: folder,
+      path: "/",
+      source: "ROMS",
+      type: "directory",
+      size: 4096,
+      folders: [{ name: folder, size: 4096, type: "directory" }],
+      files: [],
+    });
+    const bobUser = { ...MOCK_USER, username: "bob" };
+    let loginAttemptsB = 0;
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "token-server-a",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: dirBody("IMGS"),
+        },
+        "POST http://192.168.3.20:8080/api/auth/login*": (req) => {
+          loginAttemptsB += 1;
+          const u = new URL(req.url).searchParams.get("username");
+          if (u === "wronguser") {
+            return { status: 401, body: { message: "unauthorized" } };
+          }
+          return { status: 200, body: "token-server-b" };
+        },
+        "GET http://192.168.3.20:8080/api/users*": {
+          status: 200,
+          body: bobUser,
+        },
+        "GET http://192.168.3.20:8080/api/resources*": {
+          status: 200,
+          body: dirBody("DOCS"),
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("text:IMGS");
+
+    // 1. Settings shows current site & user, without the old top "设置" header
+    await app.press("id:nav-tab-settings");
+    await app.waitFor("id:settings-view");
+    const settingsText = () => app.texts("id:settings-view").join("");
+    expect(settingsText()).toContain("用户：admin");
+    expect(settingsText()).toContain("192.168.3.10:8080");
+    expect(app.texts("role:header")).not.toContain("设置");
+
+    // 2. Concurrent download count dropdown shows plain numbers 1-10
+    await app.waitFor("id:concurrent-downloads-select");
+    await app.press("id:concurrent-downloads-select");
+    await app.waitFor("text:10");
+    await app.press("text:10");
+    await app.waitUntil(
+      () => (app.texts("id:concurrent-downloads-select")[0] ?? "").trim() === "10",
+    );
+    await app.waitUntil(
+      () => JSON.parse(app.storage()["fbq.prefs.v1"] || "{}").maxConcurrentDownloads === 10,
+    );
+
+    // 3. Add account requires verification before saving (401 is rejected, 200 saves without switching)
+    await app.press("id:account-add-btn");
+    await app.waitFor("id:account-dialog");
+    await app.type("id:account-name-input", "第二台NAS");
+    await app.type("id:account-url-input", "http://192.168.3.20:8080");
+    await app.type("id:account-username-input", "wronguser");
+    await app.type("id:account-password-input", "secret");
+    // Simulate tapping save while the soft keyboard is still open on a phone
+    await app.setKeyboardHeight(320);
+    await app.press("id:account-dialog-confirm");
+    await app.waitFor("id:account-dialog-error");
+    expect(app.shows("id:account-dialog")).toBe(true);
+    expect(app.layout("id:account-dialog-error")!.clipped).toBe(false);
+    expect(app.texts().some((t) => t.includes("登录失败"))).toBe(true);
+    const errBox = app.layout("id:account-dialog-error")!;
+    const confirmBox = app.layout("id:account-dialog-confirm")!;
+    expect(errBox.y + errBox.height).toBeLessThanOrEqual(confirmBox.y);
+    expect(JSON.parse(app.storage()["fbq.profiles.v1"] || "[]").length).toBe(1);
+
+    await app.clear("id:account-username-input");
+    await app.type("id:account-username-input", "bob");
+    await app.press("id:account-dialog-confirm");
+    await app.waitUntil(() => !app.shows("id:account-dialog"));
+    await app.waitUntil(
+      () => (JSON.parse(app.storage()["fbq.profiles.v1"] || "[]") as unknown[]).length === 2,
+    );
+    expect(loginAttemptsB).toBeGreaterThanOrEqual(2);
+    await app.waitFor("text:第二台NAS");
+    expect(app.shows("id:settings-view")).toBe(true);
+
+    // 3b. Duplicate add (same normalized URL + username) is rejected locally before login
+    const loginCallsBeforeDup = loginAttemptsB;
+    await app.press("id:account-add-btn");
+    await app.waitFor("id:account-dialog");
+    await app.type("id:account-name-input", "重复账号");
+    await app.type("id:account-url-input", "http://192.168.3.20:8080/");
+    await app.type("id:account-username-input", "bob");
+    await app.type("id:account-password-input", "secret");
+    await app.press("id:account-dialog-confirm");
+    await app.waitFor("id:account-dialog-error");
+    expect(app.layout("id:account-dialog-error")!.clipped).toBe(false);
+    expect(app.texts().some((t) => t.includes("已存在"))).toBe(true);
+    expect(JSON.parse(app.storage()["fbq.profiles.v1"] || "[]").length).toBe(2);
+    expect(loginAttemptsB).toBe(loginCallsBeforeDup);
+    await app.press("id:account-dialog-cancel");
+    await app.waitUntil(() => !app.shows("id:account-dialog"));
+
+    // 4. Edit saved account also checks duplicates and verifies credentials before saving
+    await app.press("label:编辑账号 第二台NAS");
+    await app.waitFor("id:account-dialog");
+    await app.clear("id:account-url-input");
+    await app.type("id:account-url-input", "http://192.168.3.10:8080");
+    await app.clear("id:account-username-input");
+    await app.type("id:account-username-input", "admin");
+    await app.press("id:account-dialog-confirm");
+    await app.waitFor("id:account-dialog-error");
+    expect(app.texts().some((t) => t.includes("已存在"))).toBe(true);
+    const profilesAfterDupEdit = JSON.parse(app.storage()["fbq.profiles.v1"] || "[]") as {
+      url: string;
+      username: string;
+    }[];
+    expect(profilesAfterDupEdit.some((p) => p.username === "bob" && p.url === "http://192.168.3.20:8080")).toBe(true);
+
+    await app.clear("id:account-url-input");
+    await app.type("id:account-url-input", "http://192.168.3.20:8080");
+    await app.clear("id:account-username-input");
+    await app.type("id:account-username-input", "wronguser");
+    await app.press("id:account-dialog-confirm");
+    await app.waitFor("id:account-dialog-error");
+    expect(app.shows("id:account-dialog")).toBe(true);
+    expect(app.layout("id:account-dialog-error")!.clipped).toBe(false);
+    expect(app.texts().some((t) => t.includes("登录失败"))).toBe(true);
+    const savedBeforeFix = JSON.parse(app.storage()["fbq.profiles.v1"] || "[]") as {
+      username: string;
+    }[];
+    expect(savedBeforeFix.some((p) => p.username === "wronguser")).toBe(false);
+    expect(savedBeforeFix.some((p) => p.username === "bob")).toBe(true);
+
+    await app.clear("id:account-username-input");
+    await app.type("id:account-username-input", "bob");
+    await app.clear("id:account-name-input");
+    await app.type("id:account-name-input", "媒体库服务器");
+    await app.press("id:account-dialog-confirm");
+    await app.waitUntil(() => !app.shows("id:account-dialog"));
+    await app.waitUntil(() => app.texts().some((t) => t.includes("媒体库服务器")));
+
+    // 5. Switch to the second account -> remounts browser on new server as bob
+    await app.press("label:连接账号 媒体库服务器");
+    await app.waitFor("id:home-view");
+    await app.waitFor("text:DOCS");
+    await app.waitUntil(() =>
+      (app.storage()["fbq.session.v1"] || "").includes("192.168.3.20"),
+    );
+
+    // 6. Delete the non-current saved account
+    await app.press("id:nav-tab-settings");
+    await app.waitFor("id:settings-view");
+    app.onDialog(() => "删除");
+    await app.press("label:删除账号 192.168.3.10:8080");
+    await app.waitUntil(
+      () => (JSON.parse(app.storage()["fbq.profiles.v1"] || "[]") as unknown[]).length === 1,
+    );
+    expect(app.shows("label:删除账号 192.168.3.10:8080")).toBe(false);
+    await app.waitFor("id:logout-btn");
   });
 
   test("receives shared media from external apps and uploads to chosen directory", async () => {

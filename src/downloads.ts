@@ -102,7 +102,7 @@ export function disposeDownloadPolling(): void {
 
 /** Updates the maximum concurrent download workers in the native engine. */
 export function applyMaxConcurrentDownloads(count: number): void {
-  const clamped = Math.max(1, Math.min(4, Math.round(count) || 2));
+  const clamped = Math.max(1, Math.min(10, Math.round(count) || 2));
   try {
     Downloader.setMaxConcurrent(clamped);
   } catch {

@@ -237,7 +237,7 @@ impl Downloader {
         Ok(eng.clear_completed(delete_files))
     }
 
-    /// Sets the maximum number of concurrent download workers (clamped to 1..=4).
+    /// Sets the maximum number of concurrent download workers (clamped to 1..=10).
     pub fn set_max_concurrent(sys: System, count: u32) -> Result<(), JsError> {
         let eng = global_engine(sys.data_dir).map_err(JsError::Error)?;
         eng.set_max_concurrent(count as usize);

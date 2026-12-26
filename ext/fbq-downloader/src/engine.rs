@@ -338,7 +338,7 @@ impl DownloadEngine {
     }
 
     pub fn set_max_concurrent(&self, n: usize) {
-        let clamped = n.clamp(1, 4);
+        let clamped = n.clamp(1, 10);
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.max_concurrent = clamped;
