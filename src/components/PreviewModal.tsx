@@ -205,7 +205,6 @@ export function PreviewModal(props: PreviewModalProps) {
               ? cli.streamUrl(
                   t.source,
                   t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name),
-                  t.item.viewToken,
                 )
               : "";
           if (!url) return;
@@ -347,7 +346,7 @@ export function PreviewModal(props: PreviewModalProps) {
     const cli = props.client();
     if (!cli) return null;
     const path = target.item.path ? target.item.path : joinPath(target.dirPath, target.item.name);
-    return cli.streamUrl(target.source, path, target.item.viewToken);
+    return cli.streamUrl(target.source, path);
   };
 
   return (

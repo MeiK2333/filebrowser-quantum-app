@@ -381,17 +381,13 @@ export class FileBrowserClient {
     return this.downloadUrl(source, [path], true);
   }
 
-  streamUrl(source: string, path: string, viewToken?: string): string {
-    if (viewToken) {
-      const params = new URLSearchParams({
-        source,
-        file: normalizePath(path),
-        viewToken,
-        auth: this._token,
-      });
-      return `${this.baseUrl}/api/media/stream?${params.toString()}`;
-    }
-    return this.downloadUrl(source, [path], true);
+  /**
+   * URL for the native players. They send no `Range` header on their first request, which
+   * `/api/media/stream` rejects with 416, and inline downloads are refused for media,
+   * so a plain download is the only URL they can open.
+   */
+  streamUrl(source: string, path: string): string {
+    return this.downloadUrl(source, [path]);
   }
 
   downloadUrl(
