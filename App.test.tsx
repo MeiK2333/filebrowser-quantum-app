@@ -163,8 +163,10 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:toggle-search-btn");
     await app.waitFor("id:file-list");
 
-    // 5. Create new folder (and verify InputDialog is centered in viewport, not pinned to top)
-    await app.press("id:quick-mkdir-btn");
+    // 5. Create new folder via top "+" menu (and verify InputDialog is centered in viewport)
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-mkdir-btn");
+    await app.press("id:create-mkdir-btn");
     await app.waitFor("id:input-dialog");
     const dlgField = app.layout("id:input-dialog-field")!;
     const screenBox = app.layout("id:browser-screen")!;
@@ -187,7 +189,7 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.waitFor("text:RenamedDocs");
     expect(app.texts()).toContain("RenamedDocs");
 
-    // 7. Upload a file via system Picker
+    // 7. Upload a file via top "+" menu -> system Picker, and verify it appears in Uploads tab
     app.onPick(() => [
       {
         name: "uploaded.txt",
@@ -195,9 +197,18 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
         data: new TextEncoder().encode("uploaded bytes"),
       },
     ]);
-    await app.press("id:quick-upload-file-btn");
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-upload-file-btn");
+    await app.press("id:create-upload-file-btn");
     await app.waitFor("text:uploaded.txt");
     expect(app.texts()).toContain("uploaded.txt");
+
+    // Verify upload record in Uploads bottom tab
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:uploads-view");
+    expect(app.texts()).toContain("uploaded.txt");
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:file-list");
 
     // 8. Preview & edit text file
     await app.press("text:readme.txt");
@@ -276,7 +287,6 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
 
     // Host Sheet placeholders should not receive panel styling
     expect(app.viewStyle("id:item-action-sheet")?.backgroundColor ?? null).toBeNull();
-    expect(app.viewStyle("id:settings-sheet")?.backgroundColor ?? null).toBeNull();
     expect(app.viewStyle("id:create-menu-sheet")?.backgroundColor ?? null).toBeNull();
 
     // 1. Item action sheet: popupClass applies px-4 padding (x >= 16)
@@ -286,19 +296,19 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.back();
     await app.waitUntil(() => !app.shows("id:sheet-rename-btn"));
 
-    // 2. Create menu sheet
-    await app.press("id:quick-more-create-btn");
+    // 2. Create & upload menu sheet from top "+" button
+    await app.press("id:top-create-btn");
     await app.waitFor("id:create-newfile-btn");
     expect(app.layout("id:create-newfile-btn")!.x).toBeGreaterThanOrEqual(16);
     await app.back();
     await app.waitUntil(() => !app.shows("id:create-newfile-btn"));
 
-    // 3. Settings sheet
-    await app.press("id:open-settings-btn");
+    // 3. Settings bottom tab & hardware back returns to Home tab
+    await app.press("id:nav-tab-settings");
+    await app.waitFor("id:settings-view");
     await app.waitFor("id:logout-btn");
-    expect(app.layout("id:logout-btn")!.x).toBeGreaterThanOrEqual(16);
     await app.back();
-    await app.waitUntil(() => !app.shows("id:logout-btn"));
+    await app.waitFor("id:home-view");
   });
 
   test("supports accessible labels, indeterminate select-all, unsaved-edit guard, and UI gallery", async () => {
@@ -379,29 +389,31 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:preview-close-btn");
     await app.waitUntil(() => !app.shows("id:text-editor-input"));
 
-    // 4. Open UI Gallery from Settings sheet
-    await app.press("role:button[排序与设置]");
+    // 4. Open UI Gallery from Settings bottom tab
+    await app.press("id:nav-tab-settings");
     await app.waitFor("id:open-ui-gallery-btn");
     await app.press("id:open-ui-gallery-btn");
     await app.waitFor("id:ui-gallery-modal");
     expect(app.texts()).toContain("界面组件预览");
     await app.press("id:ui-gallery-close-btn");
     await app.waitUntil(() => !app.shows("id:ui-gallery-modal"));
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:home-view");
 
-    // 5. Verify both in-app download & browser fallback exist in item sheet, and DownloadsModal opens
+    // 5. Verify both in-app download & browser fallback exist in item sheet, and Downloads tab works
     await app.press("id:item-more-notes.txt");
     await app.waitFor("id:sheet-download-btn");
     expect(app.shows("id:sheet-browser-download-btn")).toBe(true);
     await app.back();
     await app.waitUntil(() => !app.shows("id:sheet-download-btn"));
 
-    await app.press("id:open-downloads-btn");
-    await app.waitFor("id:downloads-modal");
+    await app.press("id:nav-tab-downloads");
+    await app.waitFor("id:downloads-view");
     expect(app.texts()).toContain("下载管理");
     await app.press("id:dl-filter-completed");
     await app.press("id:dl-filter-all");
-    await app.press("id:downloads-close-btn");
-    await app.waitUntil(() => !app.shows("id:downloads-modal"));
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:home-view");
   });
 
   test("receives shared media from external apps and uploads to chosen directory", async () => {
@@ -534,8 +546,10 @@ describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {
     await app.press("id:go-parent-btn");
     await app.waitFor("text:IMGS", { timeout: 8000 });
 
-    // Create a temporary directory on live server
-    await app.press("id:quick-mkdir-btn");
+    // Create a temporary directory on live server via top "+" menu
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-mkdir-btn", { timeout: 8000 });
+    await app.press("id:create-mkdir-btn");
     await app.waitFor("id:input-dialog");
     await app.type("id:input-dialog-field", testDirName);
     await app.press("id:input-dialog-confirm");
@@ -545,7 +559,7 @@ describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {
     const dlFileName = `dl_${Date.now()}.txt`;
     await app.press(`text:${testDirName}`);
     await app.waitFor("id:go-parent-btn", { timeout: 8000 });
-    await app.press("id:quick-more-create-btn");
+    await app.press("id:top-create-btn");
     await app.waitFor("id:create-newfile-btn");
     await app.press("id:create-newfile-btn");
     await app.waitFor("id:input-dialog");
@@ -562,12 +576,12 @@ describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {
     await app.press("id:preview-close-btn");
     await app.waitFor(`text:${dlFileName}`, { timeout: 8000 });
 
-    // In-app download -> verify completion -> offline preview -> delete file & record
+    // In-app download -> verify completion in Downloads tab -> offline preview -> delete file & record
     await app.press(`id:item-more-${dlFileName}`);
     await app.waitFor("id:sheet-download-btn", { timeout: 8000 });
     await app.press("id:sheet-download-btn");
-    await app.press("id:open-downloads-btn");
-    await app.waitFor("id:downloads-modal", { timeout: 8000 });
+    await app.press("id:nav-tab-downloads");
+    await app.waitFor("id:downloads-view", { timeout: 8000 });
     await app.waitFor(`id:dl-preview-${dlFileName}`, { timeout: 10000 });
 
     // Offline in-app preview of downloaded text file
@@ -582,8 +596,8 @@ describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {
     app.onDialog(() => "删除记录和文件");
     await app.press(`id:dl-delete-${dlFileName}`);
     await app.waitUntil(() => !app.shows(`id:dl-preview-${dlFileName}`), { timeout: 8000 });
-    await app.press("id:downloads-close-btn");
-    await app.waitUntil(() => !app.shows("id:downloads-modal"));
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:home-view", { timeout: 8000 });
 
     // Go back up to root and delete the temporary folder cleanly
     await app.press("id:go-parent-btn");

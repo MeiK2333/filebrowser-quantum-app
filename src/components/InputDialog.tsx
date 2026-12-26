@@ -27,7 +27,14 @@ export function InputDialog(props: InputDialogProps) {
 
   effect(() => {
     if (props.open()) {
-      value.set(props.initialValue());
+      const next = props.initialValue();
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) value.set(next);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
   });
 

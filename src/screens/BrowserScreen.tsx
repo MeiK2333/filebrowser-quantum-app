@@ -17,7 +17,7 @@ import {
 import { BackHandler, Haptics } from "nsh/mobile";
 import type { DownloadTask } from "fbq-downloader";
 import { ApiError, type FileBrowserClient } from "../api";
-import { DownloadsModal } from "../components/DownloadsModal";
+import { DownloadsView } from "../components/DownloadsView";
 import { FolderPickerModal, type FolderPickerResult } from "../components/FolderPickerModal";
 import { InputDialog } from "../components/InputDialog";
 import {
@@ -25,8 +25,10 @@ import {
   type LocalDownloadPreviewInfo,
   type PreviewTarget,
 } from "../components/PreviewModal";
+import { SettingsView } from "../components/SettingsView";
 import { ShareModal } from "../components/ShareModal";
 import { ShareUploadModal } from "../components/ShareUploadModal";
+import { UploadsView } from "../components/UploadsView";
 import type { IncomingSharedFile } from "../store";
 import {
   activeDownloadCount,
@@ -34,23 +36,21 @@ import {
   refreshDownloads,
   toLocalFileUrl,
 } from "../downloads";
+import { activeUploadCount, retryUploadTask, runPickerUploads } from "../uploads";
 import type {
   AppPreferences,
   ResourceItem,
   ScopeInfo,
   SearchResult,
   ServerProfile,
-  SortDir,
-  SortKey,
-  ThemeScheme,
   UserInfo,
 } from "../types";
 import {
   Badge,
   Banner,
+  BottomNavBar,
   BottomSheet,
   Button,
-  Card,
   CategoryThumbnail,
   Checkbox,
   confirmAction,
@@ -64,10 +64,9 @@ import {
   SelectableCard,
   Separator,
   SheetActionItem,
-  Switch,
   TextInput,
   UiGalleryModal,
-  type TabOption,
+  type BottomNavItem,
   type ToastTone,
 } from "../ui";
 import {
@@ -100,6 +99,8 @@ export interface BrowserScreenProps {
   onToast: (message: string, tone?: ToastTone) => void;
 }
 
+type MainTab = "home" | "uploads" | "downloads" | "settings";
+
 type InputDialogMode =
   | null
   | { kind: "mkdir" }
@@ -112,25 +113,6 @@ type MoveCopyPending = {
   items: ResourceItem[];
 } | null;
 
-const SORT_OPTIONS: readonly TabOption<SortKey>[] = [
-  { value: "name", label: "名称" },
-  { value: "modified", label: "时间" },
-  { value: "size", label: "大小" },
-  { value: "type", label: "类型" },
-];
-
-const THEME_OPTIONS: readonly TabOption<ThemeScheme>[] = [
-  { value: "system", label: "跟随系统" },
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-];
-
-const CONCURRENT_DOWNLOAD_OPTIONS: readonly TabOption<"1" | "2" | "3">[] = [
-  { value: "1", label: "1 个" },
-  { value: "2", label: "2 个" },
-  { value: "3", label: "3 个" },
-];
-
 export function BrowserScreen(props: BrowserScreenProps) {
   const scopes = computed<ScopeInfo[]>(() => props.user().scopes || []);
   const defaultSource = () => {
@@ -141,12 +123,14 @@ export function BrowserScreen(props: BrowserScreenProps) {
     return scs[0]?.name ?? "";
   };
 
+  const activeTab = signal<MainTab>("home");
+  const downloadsSelectMode = signal<boolean>(false);
+
   const currentSource = signal<string>(defaultSource());
   const currentPath = signal<string>(normalizePath(props.initialPath || "/"));
   const rawItems = signal<ResourceItem[]>([]);
   const loading = signal<boolean>(false);
   const error = signal<string | null>(null);
-  const uploadStatus = signal<string | null>(null);
 
   // Selection mode
   const selectMode = signal<boolean>(false);
@@ -161,15 +145,50 @@ export function BrowserScreen(props: BrowserScreenProps) {
 
   // Sheets & Modals
   const actionItem = signal<ResourceItem | null>(null);
-  const settingsOpen = signal<boolean>(false);
   const createMenuOpen = signal<boolean>(false);
-  const downloadsOpen = signal<boolean>(false);
   const galleryOpen = signal<boolean>(false);
   const inputDialogMode = signal<InputDialogMode>(null);
   const inputBusy = signal<boolean>(false);
   const moveCopyPending = signal<MoveCopyPending>(null);
   const previewTarget = signal<PreviewTarget | null>(null);
   const shareTarget = signal<{ source: string; path: string } | null>(null);
+
+  const switchTab = (next: MainTab) => {
+    if (next === activeTab()) return;
+    batch(() => {
+      activeTab.set(next);
+      if (next !== "home") {
+        searchOpen.set(false);
+        selectMode.set(false);
+        selectedNames.set([]);
+      }
+      if (next !== "downloads") {
+        downloadsSelectMode.set(false);
+      }
+    });
+    if (next === "downloads") {
+      refreshDownloads();
+    }
+  };
+
+  const navItems = computed<BottomNavItem<MainTab>[]>(() => [
+    { value: "home", label: "首页", icon: "home", testID: "nav-tab-home" },
+    {
+      value: "uploads",
+      label: "上传",
+      icon: "upload",
+      badge: activeUploadCount(),
+      testID: "nav-tab-uploads",
+    },
+    {
+      value: "downloads",
+      label: "下载",
+      icon: "download",
+      badge: activeDownloadCount(),
+      testID: "nav-tab-downloads",
+    },
+    { value: "settings", label: "设置", icon: "settings", testID: "nav-tab-settings" },
+  ]);
 
   let loadSeq = 0;
   let searchSeq = 0;
@@ -247,33 +266,49 @@ export function BrowserScreen(props: BrowserScreenProps) {
   effect(() => {
     const src = currentSource();
     const path = currentPath();
-    batch(() => {
-      selectedNames.set([]);
-      selectMode.set(false);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      batch(() => {
+        selectedNames.set([]);
+        selectMode.set(false);
+      });
+      void loadDirectory(src, path);
     });
-    void loadDirectory(src, path);
+    return () => {
+      cancelled = true;
+    };
   });
 
   // Keyboard shortcuts for desktop / hardware keyboard users
   keymap.bind("mod+f", () => {
+    switchTab("home");
     searchOpen.set(true);
   });
   keymap.bind("mod+r", () => {
-    void loadDirectory();
+    if (activeTab() === "downloads") {
+      refreshDownloads();
+    } else {
+      void loadDirectory();
+    }
   });
 
   // Android hardware back button handling for non-modal screen state
   // (modals & sheets natively intercept Back before BackHandler runs).
   BackHandler.on("press", () => {
-    if (searchOpen()) {
+    if (activeTab() === "home" && searchOpen()) {
       searchOpen.set(false);
       return true;
     }
-    if (selectMode()) {
+    if (activeTab() === "home" && selectMode()) {
       batch(() => {
         selectMode.set(false);
         selectedNames.set([]);
       });
+      return true;
+    }
+    if (activeTab() !== "home") {
+      switchTab("home");
       return true;
     }
     if (currentPath() !== "/") {
@@ -403,34 +438,15 @@ export function BrowserScreen(props: BrowserScreenProps) {
   // --- Upload Files & Images ---
   const uploadPickedFiles = async (files: { name: string; file: File }[]) => {
     if (files.length === 0) return;
-    let okCount = 0;
-    let failCount = 0;
-    for (let i = 0; i < files.length; i++) {
-      const entry = files[i];
-      uploadStatus.set(`正在上传 (${i + 1}/${files.length})：${entry.name}`);
-      try {
-        const dest = joinPath(currentPath(), entry.name);
-        await props.client().uploadFile(currentSource(), dest, entry.file, {
-          override: true,
-          contentType: entry.file.type || "application/octet-stream",
-        });
-        okCount += 1;
-      } catch (err) {
-        failCount += 1;
-        if (err instanceof ApiError && err.status === 401) {
-          uploadStatus.set(null);
-          props.onDisconnect("登录会话已过期，请重新登录。");
-          return;
-        }
-      }
-    }
-    uploadStatus.set(null);
-    if (failCount === 0) {
-      props.onToast(`已上传 ${okCount} 个文件`, "success");
-    } else {
-      props.onToast(`上传完成：${okCount} 个已上传，${failCount} 个失败`, "warning");
-    }
-    await loadDirectory();
+    await runPickerUploads({
+      client: props.client(),
+      serverName: props.profile().name,
+      source: currentSource(),
+      dirPath: currentPath(),
+      files,
+      onAuthExpired: (reason) => props.onDisconnect(reason),
+      onDirectoryMutated: () => loadDirectory(),
+    });
   };
 
   const handlePickFiles = async () => {
@@ -736,96 +752,69 @@ export function BrowserScreen(props: BrowserScreenProps) {
       class="flex-1 bg-background pt-[env(safe-area-inset-top)]"
       style={{ paddingBottom: Math.max(safeArea().bottom, keyboardFrame().height) }}
     >
-      {/* Top Header Bar */}
-      <View class="flex-row items-center justify-between gap-2 border-b border-border bg-card ps-4 pe-2.5 py-2.5">
-        <View class="flex-1 min-w-0 gap-0.5">
-          <Text role="header" class="line-clamp-1 text-base font-bold text-foreground">
-            {props.profile().name}
-          </Text>
-          <Text class="line-clamp-1 text-xs text-muted-foreground">
-            {`${props.user().username} · ${currentSource() || "无数据源"}`}
-          </Text>
-        </View>
+      {/* TAB 1: HOME (File Browser) */}
+      <If when={activeTab() === "home"}>
+        <View testID="home-view" class="flex-1 min-h-0">
+          {/* Top Header Bar */}
+          <View class="flex-row items-center justify-between gap-2 border-b border-border bg-card ps-4 pe-2.5 py-2.5">
+            <View class="flex-1 min-w-0 gap-0.5">
+              <Text role="header" class="line-clamp-1 text-base font-bold text-foreground">
+                {props.profile().name}
+              </Text>
+              <Text class="line-clamp-1 text-xs text-muted-foreground">
+                {`${props.user().username} · ${currentSource() || "无数据源"}`}
+              </Text>
+            </View>
 
-        <View class="flex-row items-center gap-1.5">
-          <If
-            when={activeDownloadCount() > 0}
-            else={
+            <View class="flex-row items-center gap-1.5">
               <IconButton
-                testID="open-downloads-btn"
-                icon="download"
+                testID="top-create-btn"
+                icon="plus"
+                variant="primary"
+                size="sm"
+                disabled={!canCreate()}
+                expanded={createMenuOpen()}
+                hasPopup={true}
+                accessibilityLabel="新建与上传"
+                onPress={() => createMenuOpen.set(true)}
+              />
+
+              <IconButton
+                testID="toggle-search-btn"
+                icon="search"
                 variant="secondary"
                 size="sm"
-                selected={downloadsOpen()}
-                accessibilityLabel="下载管理"
+                selected={searchOpen()}
+                accessibilityLabel={searchOpen() ? "关闭搜索" : "搜索文件"}
                 onPress={() => {
-                  refreshDownloads();
-                  downloadsOpen.set(true);
+                  const next = !searchOpen();
+                  batch(() => {
+                    searchOpen.set(next);
+                    if (!next) {
+                      searchQuery.set("");
+                      searchResults.set([]);
+                      searchError.set(null);
+                    }
+                  });
                 }}
               />
-            }
-          >
-            <Button
-              testID="open-downloads-btn"
-              variant="primary"
-              size="sm"
-              leadingIcon="download"
-              label={String(activeDownloadCount())}
-              accessibilityLabel={`下载管理，${activeDownloadCount()} 个任务进行中`}
-              onPress={() => {
-                refreshDownloads();
-                downloadsOpen.set(true);
-              }}
-            />
-          </If>
 
-          <IconButton
-            testID="toggle-search-btn"
-            icon="search"
-            variant="secondary"
-            size="sm"
-            selected={searchOpen()}
-            accessibilityLabel={searchOpen() ? "关闭搜索" : "搜索文件"}
-            onPress={() => {
-              const next = !searchOpen();
-              batch(() => {
-                searchOpen.set(next);
-                if (!next) {
-                  searchQuery.set("");
-                  searchResults.set([]);
-                  searchError.set(null);
+              <IconButton
+                testID="toggle-view-btn"
+                icon={props.preferences().viewMode === "list" ? "grid" : "list"}
+                variant="secondary"
+                size="sm"
+                accessibilityLabel={
+                  props.preferences().viewMode === "list" ? "切换为网格视图" : "切换为列表视图"
                 }
-              });
-            }}
-          />
-
-          <IconButton
-            testID="toggle-view-btn"
-            icon={props.preferences().viewMode === "list" ? "grid" : "list"}
-            variant="secondary"
-            size="sm"
-            accessibilityLabel={
-              props.preferences().viewMode === "list" ? "切换为网格视图" : "切换为列表视图"
-            }
-            onPress={() =>
-              props.onUpdatePreferences({
-                viewMode: props.preferences().viewMode === "list" ? "grid" : "list",
-              })
-            }
-          />
-
-          <IconButton
-            testID="open-settings-btn"
-            icon="sliders"
-            variant="secondary"
-            size="sm"
-            expanded={settingsOpen()}
-            hasPopup={true}
-            accessibilityLabel="排序与设置"
-            onPress={() => settingsOpen.set(true)}
-          />
-        </View>
-      </View>
+                onPress={() =>
+                  props.onUpdatePreferences({
+                    viewMode: props.preferences().viewMode === "list" ? "grid" : "list",
+                  })
+                }
+              />
+            </View>
+          </View>
 
       {/* Source Switcher Pills (shown when multiple sources exist) */}
       <If when={scopes().length > 1}>
@@ -935,8 +924,20 @@ export function BrowserScreen(props: BrowserScreenProps) {
       </If>
 
       {/* Upload Status Banner */}
-      <If when={Boolean(uploadStatus())}>
-        <Banner variant="bar" tone="info" message={uploadStatus() ?? ""} />
+      <If when={activeUploadCount() > 0}>
+        <Banner
+          variant="bar"
+          tone="info"
+          message={`正在上传 ${activeUploadCount()} 个文件…`}
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              label="查看"
+              onPress={() => switchTab("uploads")}
+            />
+          }
+        />
       </If>
 
       {/* Error Banner */}
@@ -977,7 +978,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
                     title={loading() ? "正在加载文件列表…" : "当前目录为空"}
                     description={
                       !loading() && canCreate()
-                        ? "点击下方按钮上传文件或新建文件夹"
+                        ? "点击右上角「+」上传文件或新建文件夹"
                         : undefined
                     }
                   />
@@ -1173,57 +1174,8 @@ export function BrowserScreen(props: BrowserScreenProps) {
         </List>
       </If>
 
-      {/* BOTTOM BAR: Selection Batch Actions OR Normal Quick Actions */}
-      <If
-        when={selectMode()}
-        else={
-          <If when={!searchOpen()}>
-            <View class="flex-row items-center justify-between border-t border-border bg-card px-3 py-2 gap-2">
-              <Button
-                testID="quick-upload-file-btn"
-                variant="primary"
-                size="sm"
-                leadingIcon="upload"
-                disabled={!canCreate()}
-                label="上传文件"
-                onPress={() => void handlePickFiles()}
-                class="flex-1"
-              />
-              <Button
-                testID="quick-upload-img-btn"
-                variant="secondary"
-                size="sm"
-                leadingIcon="image"
-                disabled={!canCreate()}
-                label="上传图片"
-                onPress={() => void handlePickImages()}
-                class="flex-1"
-              />
-              <Button
-                testID="quick-mkdir-btn"
-                variant="secondary"
-                size="sm"
-                leadingIcon="folderPlus"
-                disabled={!canCreate()}
-                label="新建文件夹"
-                onPress={() => inputDialogMode.set({ kind: "mkdir" })}
-                class="flex-1"
-              />
-              <IconButton
-                testID="quick-more-create-btn"
-                icon="plus"
-                variant="outline"
-                size="sm"
-                disabled={!canCreate()}
-                expanded={createMenuOpen()}
-                hasPopup={true}
-                accessibilityLabel="更多新建与上传选项"
-                onPress={() => createMenuOpen.set(true)}
-              />
-            </View>
-          </If>
-        }
-      >
+      {/* HOME MULTI-SELECT BATCH ACTION BAR */}
+      <If when={selectMode()}>
         <View testID="batch-action-bar" class="border-t border-border bg-card px-3.5 py-2.5 gap-2.5">
           <View class="flex-row items-center justify-between gap-2">
             <Checkbox
@@ -1297,8 +1249,77 @@ export function BrowserScreen(props: BrowserScreenProps) {
           </Scroll>
         </View>
       </If>
+        </View>
+      </If>
 
-      {/* CREATE MORE SHEET */}
+      {/* TAB 2: UPLOADS */}
+      <If when={activeTab() === "uploads"}>
+        <UploadsView
+          currentSource={currentSource}
+          currentPath={currentPath}
+          canCreate={canCreate}
+          onOpenCreateMenu={() => createMenuOpen.set(true)}
+          onPickFiles={() => void handlePickFiles()}
+          onPickImages={() => void handlePickImages()}
+          onRetryTask={(id) =>
+            void retryUploadTask({
+              id,
+              client: props.client(),
+              onAuthExpired: (reason) => props.onDisconnect(reason),
+              onDirectoryMutated: () => loadDirectory(),
+            })
+          }
+          onToast={props.onToast}
+        />
+      </If>
+
+      {/* TAB 3: DOWNLOADS */}
+      <If when={activeTab() === "downloads"}>
+        <DownloadsView
+          authToken={() => props.client().token || null}
+          onPreviewLocal={handleOpenLocalPreview}
+          onSelectModeChange={(active) => downloadsSelectMode.set(active)}
+          onToast={props.onToast}
+        />
+      </If>
+
+      {/* TAB 4: SETTINGS */}
+      <If when={activeTab() === "settings"}>
+        <SettingsView
+          profile={props.profile}
+          user={props.user}
+          scopes={scopes}
+          preferences={props.preferences}
+          onUpdatePreferences={props.onUpdatePreferences}
+          onRefreshDirectory={() => {
+            switchTab("home");
+            void loadDirectory();
+          }}
+          onOpenUiGallery={() => galleryOpen.set(true)}
+          onDisconnect={() => {
+            void props.client().logout();
+            props.onDisconnect();
+          }}
+        />
+      </If>
+
+      {/* BOTTOM NAVIGATION BAR (hidden while multi-select batch bar is active) */}
+      <If
+        when={
+          !(activeTab() === "home" && selectMode()) &&
+          !(activeTab() === "downloads" && downloadsSelectMode())
+        }
+      >
+        <BottomNavBar
+          testID="bottom-nav-bar"
+          accessibilityLabel="主导航"
+          items={navItems()}
+          value={activeTab()}
+          onChange={(e) => switchTab(e.value)}
+        />
+      </If>
+
+      {/* CREATE & UPLOAD MENU SHEET (triggered by top "+" button) */}
       <BottomSheet
         open={createMenuOpen()}
         accessibilityLabel="新建与上传"
@@ -1307,9 +1328,23 @@ export function BrowserScreen(props: BrowserScreenProps) {
       >
         <View class="pb-4 pt-1 gap-1">
           <View class="px-3 pb-2">
-            <SectionHeading title="新建与上传" />
+            <SectionHeading title="上传与新建" />
           </View>
           <SheetActionItem
+            testID="create-upload-file-btn"
+            icon="upload"
+            label="从设备上传文件…"
+            onPress={() => void handlePickFiles()}
+          />
+          <SheetActionItem
+            testID="create-upload-img-btn"
+            icon="image"
+            label="从相册上传图片…"
+            onPress={() => void handlePickImages()}
+          />
+          <Separator class="my-1" />
+          <SheetActionItem
+            testID="create-mkdir-btn"
             icon="folderPlus"
             label="新建文件夹…"
             onPress={() => {
@@ -1325,17 +1360,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
               createMenuOpen.set(false);
               inputDialogMode.set({ kind: "newfile" });
             }}
-          />
-          <Separator class="my-1" />
-          <SheetActionItem
-            icon="upload"
-            label="从设备上传文件…"
-            onPress={() => void handlePickFiles()}
-          />
-          <SheetActionItem
-            icon="image"
-            label="从相册上传图片…"
-            onPress={() => void handlePickImages()}
           />
         </View>
       </BottomSheet>
@@ -1500,140 +1524,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
         </If>
       </BottomSheet>
 
-      {/* SORT & SETTINGS SHEET */}
-      <BottomSheet
-        open={settingsOpen()}
-        accessibilityLabel="排序与设置"
-        testID="settings-sheet"
-        onOpenChange={(e) => settingsOpen.set(e.open)}
-      >
-        <Scroll
-          fadingEdgeLength={MOTION.scrollFadingEdge}
-          class="max-h-130"
-          contentClass="pb-5 pt-2 gap-4"
-        >
-          {/* Account Info */}
-          <Card surface="subtle" padding="sm" class="gap-1">
-            <Text class="text-sm font-semibold text-foreground">{props.profile().name}</Text>
-            <Text class="text-xs text-muted-foreground">{props.profile().url}</Text>
-            <Text class="text-xs text-muted-foreground tabular-nums">
-              {`账号：${props.user().username} · ${scopes().length} 个数据源`}
-            </Text>
-          </Card>
-
-          {/* Sort Key */}
-          <View class="gap-2">
-            <SectionHeading
-              title="排序方式"
-              trailing={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leadingIcon={props.preferences().sortDir === "asc" ? "arrowUp" : "arrowDown"}
-                  label={props.preferences().sortDir === "asc" ? "升序" : "降序"}
-                  onPress={() =>
-                    props.onUpdatePreferences({
-                      sortDir: (props.preferences().sortDir === "asc" ? "desc" : "asc") as SortDir,
-                    })
-                  }
-                />
-              }
-            />
-            <SegmentedTabs
-              accessibilityLabel="排序字段"
-              options={SORT_OPTIONS}
-              value={props.preferences().sortKey}
-              onChange={(e) => props.onUpdatePreferences({ sortKey: e.value })}
-            />
-          </View>
-
-          {/* Show Hidden Files */}
-          <Card padding="sm" class="flex-row items-center justify-between gap-2">
-            <Text class="text-sm text-foreground">显示隐藏文件</Text>
-            <Switch
-              checked={props.preferences().showHidden}
-              accessibilityLabel="显示隐藏文件"
-              onChange={(e) => props.onUpdatePreferences({ showHidden: e.checked })}
-            />
-          </Card>
-
-          {/* Appearance */}
-          <View class="gap-2">
-            <SectionHeading title="外观" />
-            <SegmentedTabs
-              accessibilityLabel="外观模式"
-              options={THEME_OPTIONS}
-              value={props.preferences().themeScheme}
-              onChange={(e) => props.onUpdatePreferences({ themeScheme: e.value })}
-            />
-          </View>
-
-          {/* Concurrent Downloads */}
-          <View class="gap-2">
-            <SectionHeading title="同时下载任务数" />
-            <SegmentedTabs
-              accessibilityLabel="同时下载任务数"
-              options={CONCURRENT_DOWNLOAD_OPTIONS}
-              value={String(Math.max(1, Math.min(3, props.preferences().maxConcurrentDownloads ?? 2))) as "1" | "2" | "3"}
-              onChange={(e) =>
-                props.onUpdatePreferences({ maxConcurrentDownloads: Number(e.value) })
-              }
-            />
-          </View>
-
-          {/* Downloads Manager Shortcut */}
-          <SheetActionItem
-            testID="settings-open-downloads-btn"
-            icon="download"
-            label="下载管理…"
-            onPress={() => {
-              settingsOpen.set(false);
-              refreshDownloads();
-              downloadsOpen.set(true);
-            }}
-          />
-
-          {/* UI Gallery Entry */}
-          <SheetActionItem
-            testID="open-ui-gallery-btn"
-            icon="palette"
-            label="界面组件预览…"
-            onPress={() => {
-              settingsOpen.set(false);
-              galleryOpen.set(true);
-            }}
-          />
-
-          {/* Actions */}
-          <View class="flex-row gap-2.5 pt-1">
-            <Button
-              variant="secondary"
-              size="md"
-              leadingIcon="refresh"
-              label="刷新目录"
-              onPress={() => {
-                settingsOpen.set(false);
-                void loadDirectory();
-              }}
-              class="flex-1"
-            />
-            <Button
-              testID="logout-btn"
-              variant="danger-soft"
-              size="md"
-              leadingIcon="logOut"
-              label="断开连接"
-              onPress={() => {
-                settingsOpen.set(false);
-                void props.client().logout();
-                props.onDisconnect();
-              }}
-              class="flex-1"
-            />
-          </View>
-        </Scroll>
-      </BottomSheet>
-
       {/* INPUT DIALOG (mkdir / newfile / rename / archive) */}
       <InputDialog
         open={() => inputDialogMode() !== null}
@@ -1657,15 +1547,6 @@ export function BrowserScreen(props: BrowserScreenProps) {
         initialPath={currentPath}
         onCancel={() => moveCopyPending.set(null)}
         onConfirm={(res) => void handleMoveCopyConfirm(res)}
-      />
-
-      {/* DOWNLOADS MANAGER MODAL */}
-      <DownloadsModal
-        open={downloadsOpen}
-        authToken={() => props.client().token || null}
-        onClose={() => downloadsOpen.set(false)}
-        onPreviewLocal={handleOpenLocalPreview}
-        onToast={props.onToast}
       />
 
       {/* FILE PREVIEW & EDITOR MODAL */}

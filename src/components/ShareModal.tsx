@@ -79,12 +79,19 @@ export function ShareModal(props: ShareModalProps) {
 
   effect(() => {
     if (props.open()) {
-      batch(() => {
-        password.set("");
-        selectedExpiry.set("24h");
-        error.set(null);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        batch(() => {
+          password.set("");
+          selectedExpiry.set("24h");
+          error.set(null);
+        });
+        void loadShares();
       });
-      void loadShares();
+      return () => {
+        cancelled = true;
+      };
     }
   });
 

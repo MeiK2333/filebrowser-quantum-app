@@ -1,5 +1,10 @@
 export { confirmAction, type ConfirmActionOptions } from "./AlertDialog";
 export {
+  BottomNavBar,
+  type BottomNavBarProps,
+  type BottomNavItem,
+} from "./BottomNavBar";
+export {
   Button,
   IconButton,
   type ButtonProps,

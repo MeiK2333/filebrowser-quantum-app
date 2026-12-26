@@ -80,13 +80,20 @@ export function FolderPickerModal(props: FolderPickerModalProps) {
     if (props.open()) {
       const s = props.initialSource();
       const p = normalizePath(props.initialPath());
-      batch(() => {
-        source.set(s);
-        currentPath.set(p);
-        overwrite.set(false);
-        autoRename.set(true);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        batch(() => {
+          source.set(s);
+          currentPath.set(p);
+          overwrite.set(false);
+          autoRename.set(true);
+        });
+        void loadDir(s, p);
       });
-      void loadDir(s, p);
+      return () => {
+        cancelled = true;
+      };
     }
   });
 

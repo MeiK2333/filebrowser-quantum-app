@@ -28,6 +28,7 @@
 - `Input` / `Textarea` / `Field`：基于 `nsh/base` `Input`，含标签、辅助说明、错误态与统一焦点环。
 - `Switch` / `Checkbox`：基于 `nsh/base` `Switch`、`Checkbox`（含 `indeterminate` 半选态与 SVG 勾选图标）。
 - `SegmentedTabs`：基于 `nsh/base` `Tabs` / `Tab`，带原生弹簧滑动指示器 `indicatorClass`。
+- `BottomNavBar`：基于 `nsh/base` `Tabs` / `Tab` 的底部主导航栏（首页 / 上传 / 下载 / 设置），支持活跃态高亮与进行中任务角标。
 - `ModalDialog` / `BottomSheet` / `SheetActionItem`：基于 `nsh/base` `Dialog` 与 `Sheet`，统一遮罩、圆角、抓取条与无障碍标签。
 - `confirmAction`：基于 `nsh/base` `AlertDialog.show`，遵循结果导向的确认用词规范。
 - `Toaster` / `toast`：基于 `nsh/base` `ToastManager`、`ToastStack`、`Toast` 与 `Overlay`，支持原生入场/退场与滑动关闭。

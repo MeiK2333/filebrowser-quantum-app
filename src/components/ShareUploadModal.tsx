@@ -117,15 +117,22 @@ export function ShareUploadModal(props: ShareUploadModalProps) {
           : (writableFallback?.name ?? preferred ?? available[0]?.name ?? "");
       const nextPath =
         nextSource === preferred ? normalizePath(props.initialPath()) : "/";
-      batch(() => {
-        source.set(nextSource);
-        currentPath.set(nextPath);
-        overwrite.set(true);
-        uploading.set(false);
-        uploadProgress.set(null);
-        error.set(null);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        batch(() => {
+          source.set(nextSource);
+          currentPath.set(nextPath);
+          overwrite.set(true);
+          uploading.set(false);
+          uploadProgress.set(null);
+          error.set(null);
+        });
+        void loadDir(nextSource, nextPath);
       });
-      void loadDir(nextSource, nextPath);
+      return () => {
+        cancelled = true;
+      };
     } else if (!openNow) {
       wasOpen = false;
     }

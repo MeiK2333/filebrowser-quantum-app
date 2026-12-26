@@ -136,99 +136,108 @@ export function PreviewModal(props: PreviewModalProps) {
     const t = props.target();
     const cli = props.client();
     const seq = ++loadSeq;
-    disposeAudio();
-    batch(() => {
-      error.set(null);
-      imageError.set(null);
-      mediaError.set(null);
-      textContent.set("");
-      originalText.set("");
-      loading.set(false);
-    });
+    let cancelled = false;
 
-    if (!t) return;
+    queueMicrotask(() => {
+      if (cancelled || seq !== loadSeq) return;
+      disposeAudio();
+      batch(() => {
+        error.set(null);
+        imageError.set(null);
+        mediaError.set(null);
+        textContent.set("");
+        originalText.set("");
+        loading.set(false);
+      });
 
-    const cat = getFileCategory(t.item);
-    const local = t.localDownload;
+      if (!t) return;
 
-    if (cat === "text") {
-      if (t.item.size > 2 * 1024 * 1024) {
-        error.set(
-          local
-            ? "文件大于 2 MB，请使用其他应用打开查看。"
-            : "文件大于 2 MB，请直接下载查看。",
-        );
-        return;
-      }
+      const cat = getFileCategory(t.item);
+      const local = t.localDownload;
 
-      if (local) {
-        try {
-          const text = readDownloadedText(local.taskId);
-          batch(() => {
-            textContent.set(text);
-            originalText.set(text);
-          });
-        } catch (err) {
-          error.set(err instanceof Error ? err.message : String(err));
+      if (cat === "text") {
+        if (t.item.size > 2 * 1024 * 1024) {
+          error.set(
+            local
+              ? "文件大于 2 MB，请使用其他应用打开查看。"
+              : "文件大于 2 MB，请直接下载查看。",
+          );
+          return;
         }
-        return;
-      }
 
-      if (!cli) return;
-      const path = t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name);
-      loading.set(true);
-      void cli
-        .getTextContent(t.source, path)
-        .then(({ text }) => {
-          if (seq !== loadSeq) return;
-          batch(() => {
-            textContent.set(text);
-            originalText.set(text);
-          });
-        })
-        .catch((err) => {
-          if (seq !== loadSeq) return;
-          error.set(err instanceof Error ? err.message : String(err));
-        })
-        .finally(() => {
-          if (seq === loadSeq) {
-            loading.set(false);
+        if (local) {
+          try {
+            const text = readDownloadedText(local.taskId);
+            batch(() => {
+              textContent.set(text);
+              originalText.set(text);
+            });
+          } catch (err) {
+            error.set(err instanceof Error ? err.message : String(err));
           }
-        });
-    } else if (cat === "audio") {
-      try {
-        const url = local
-          ? local.fileUrl
-          : cli
-            ? cli.streamUrl(
-                t.source,
-                t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name),
-                t.item.viewToken,
-              )
-            : "";
-        if (!url) return;
-        const player = new AudioPlayer(url);
-        activePlayer = player;
-        player.on("load", (e) => {
-          if (Number.isFinite(e.duration)) audioDuration.set(e.duration);
-        });
-        player.on("progress", (e) => {
-          audioTime.set(e.currentTime);
-          if (Number.isFinite(e.duration)) audioDuration.set(e.duration);
-        });
-        player.on("end", () => {
-          audioPlaying.set(false);
-        });
-        player.on("error", (e) => {
-          batch(() => {
-            mediaError.set(e.message || "音频播放失败。");
+          return;
+        }
+
+        if (!cli) return;
+        const path = t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name);
+        loading.set(true);
+        void cli
+          .getTextContent(t.source, path)
+          .then(({ text }) => {
+            if (seq !== loadSeq) return;
+            batch(() => {
+              textContent.set(text);
+              originalText.set(text);
+            });
+          })
+          .catch((err) => {
+            if (seq !== loadSeq) return;
+            error.set(err instanceof Error ? err.message : String(err));
+          })
+          .finally(() => {
+            if (seq === loadSeq) {
+              loading.set(false);
+            }
+          });
+      } else if (cat === "audio") {
+        try {
+          const url = local
+            ? local.fileUrl
+            : cli
+              ? cli.streamUrl(
+                  t.source,
+                  t.item.path ? t.item.path : joinPath(t.dirPath, t.item.name),
+                  t.item.viewToken,
+                )
+              : "";
+          if (!url) return;
+          const player = new AudioPlayer(url);
+          activePlayer = player;
+          player.on("load", (e) => {
+            if (Number.isFinite(e.duration)) audioDuration.set(e.duration);
+          });
+          player.on("progress", (e) => {
+            audioTime.set(e.currentTime);
+            if (Number.isFinite(e.duration)) audioDuration.set(e.duration);
+          });
+          player.on("end", () => {
             audioPlaying.set(false);
           });
-        });
-      } catch (err) {
-        mediaError.set(err instanceof Error ? err.message : String(err));
+          player.on("error", (e) => {
+            batch(() => {
+              mediaError.set(e.message || "音频播放失败。");
+              audioPlaying.set(false);
+            });
+          });
+        } catch (err) {
+          mediaError.set(err instanceof Error ? err.message : String(err));
+        }
       }
-    }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   });
 
   const requestClose = async () => {
