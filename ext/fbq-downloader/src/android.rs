@@ -284,6 +284,7 @@ pub fn share_file(path: &Path, mime_hint: &str) -> Result<(), String> {
 
         // Set ClipData alongside EXTRA_STREAM so grantUriPermissionFromIntent reliably
         // grants read access across chooser / OEM share sheets and target apps.
+        // Unlike the fluent Intent setters, `setClipData` returns void.
         let label = path_owned
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -304,7 +305,7 @@ pub fn share_file(path: &Path, mime_hint: &str) -> Result<(), String> {
         env.call_method(
             &send,
             "setClipData",
-            "(Landroid/content/ClipData;)Landroid/content/Intent;",
+            "(Landroid/content/ClipData;)V",
             &[JValue::Object(&clip)],
         )?;
 
