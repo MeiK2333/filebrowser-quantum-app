@@ -75,7 +75,7 @@ export function TextInput(props: TextInputProps) {
       accessibilityLabel={props.accessibilityLabel}
       onChange={props.onChange}
       onSubmit={props.onSubmit}
-      class={`border bg-background text-foreground placeholder:text-muted-foreground transition-colors duration-150 focus:outline-2 focus:outline-offset-0 focus:outline-ring/25 disabled:opacity-50 ${borderClass()} ${INPUT_SIZE_CLASS[size()]} ${props.class ?? ""}`}
+      class={`border bg-background text-foreground placeholder:text-muted-foreground transition-colors duration-150 motion-reduce:transition-none focus:outline-2 focus:outline-offset-0 focus:outline-ring/25 disabled:opacity-50 ${borderClass()} ${INPUT_SIZE_CLASS[size()]} ${props.class ?? ""}`}
     />
   );
 }

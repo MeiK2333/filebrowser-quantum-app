@@ -1,12 +1,18 @@
 /** Shared motion and interaction tokens for the application's UI layer. */
 export const MOTION = {
-  instant: 120,
+  /** Toast exit duration in ms, wired to `ToastManager` `exitDuration`. */
   fast: 180,
+  /** Toast enter / stack coordination duration in ms, wired to `ToastManager` `duration`. */
   base: 240,
-  slow: 360,
+  /** Scroll fading-edge length in points (a length, not a duration), wired to `fadingEdgeLength`. */
   scrollFadingEdge: 12,
 } as const;
 
+/**
+ * Keep transition classes as complete static literals so Tailwind's build-time scanner
+ * extracts them; never interpolate `MOTION` values into class strings at runtime.
+ * `Dialog` and `Sheet` entrance/exit durations are owned natively by `nsh/base`.
+ */
 export const FOCUS_RING_CLASS =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 

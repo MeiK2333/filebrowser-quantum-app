@@ -1,6 +1,7 @@
 import { cleanup, Overlay, platform, safeArea, signal, Text, View } from "nsh";
 import { Toast, type ToastEntry, ToastManager, ToastStack } from "nsh/base";
 import { Icon, type ColorTokenName, type IconName } from "./Icon";
+import { MOTION } from "./motion";
 
 export type ToastTone = "default" | "success" | "warning" | "error";
 
@@ -10,8 +11,8 @@ interface ToastPayload {
 }
 
 const manager = new ToastManager({
-  duration: 240,
-  exitDuration: 180,
+  duration: MOTION.base,
+  exitDuration: MOTION.fast,
   collapsedVisible: 3,
 });
 const entries = signal<ToastEntry[]>([]);

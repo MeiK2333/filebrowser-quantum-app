@@ -1,5 +1,4 @@
 import { batch, computed, List, Scroll, signal, Text, View } from "nsh";
-import { AlertDialog } from "nsh/base";
 import type { DownloadTask } from "fbq-downloader";
 import {
   activeDownloadCount,
@@ -22,6 +21,8 @@ import {
   Card,
   CategoryThumbnail,
   Checkbox,
+  chooseAction,
+  confirmAction,
   EmptyState,
   IconButton,
   MOTION,
@@ -200,59 +201,49 @@ export function DownloadsView(props: DownloadsViewProps) {
 
   const confirmDeleteSingle = async (task: DownloadTask) => {
     if (task.status === "completed" && !task.fileMissing) {
-      const result = await AlertDialog.show({
+      const choice = await chooseAction({
         title: `删除「${task.fileName}」？`,
         description: "可选择仅移除下载列表记录，或同时删除本地已下载文件以释放空间。",
-        actions: [
-          { id: "cancel", label: "取消", role: "cancel" },
-          { id: "record", label: "仅删记录", role: "default" },
-          { id: "both", label: "删除记录和文件", role: "destructive" },
+        choices: [
+          { id: "record", label: "仅删记录" },
+          { id: "both", label: "删除记录和文件", destructive: true },
         ],
       });
-      if (result.action === "both") {
+      if (choice === "both") {
         removeDownload(task.id, true);
         props.onToast(`已删除「${task.fileName}」及本地文件`);
-      } else if (result.action === "record") {
+      } else if (choice === "record") {
         removeDownload(task.id, false);
         props.onToast(`已移除记录「${task.fileName}」`);
       }
       return;
     }
 
-    const result = await AlertDialog.show({
+    const confirmed = await confirmAction({
       title: `删除下载任务「${task.fileName}」？`,
       description: "将移除此任务记录并清理未完成的临时文件。",
-      actions: [
-        { id: "cancel", label: "取消", role: "cancel" },
-        { id: "delete", label: "删除", role: "destructive" },
-      ],
+      confirmLabel: "删除",
+      destructive: true,
     });
-    if (result.action === "delete") {
-      removeDownload(task.id, true);
-      props.onToast(`已删除「${task.fileName}」`);
-    }
+    if (!confirmed) return;
+    removeDownload(task.id, true);
+    props.onToast(`已删除「${task.fileName}」`);
   };
 
   const confirmBatchDelete = async (deleteFiles: boolean) => {
     const ids = selectedIds();
     if (ids.length === 0) return;
-    const result = await AlertDialog.show({
+    const confirmed = await confirmAction({
       title: deleteFiles
         ? `删除选中的 ${ids.length} 项及本地文件？`
         : `移除选中的 ${ids.length} 条下载记录？`,
       description: deleteFiles
         ? "本地已下载文件和未完成的临时文件将被永久删除。"
         : "已下载完成的本地文件将保留在设备中，未完成的临时文件会被清理。",
-      actions: [
-        { id: "cancel", label: "取消", role: "cancel" },
-        {
-          id: "confirm",
-          label: deleteFiles ? "删除记录和文件" : "仅删记录",
-          role: deleteFiles ? "destructive" : "default",
-        },
-      ],
+      confirmLabel: deleteFiles ? "删除记录和文件" : "仅删记录",
+      destructive: deleteFiles,
     });
-    if (result.action !== "confirm") return;
+    if (!confirmed) return;
     const count = removeDownloadsBatch(ids, deleteFiles);
     setSelectMode(false);
     props.onToast(
@@ -353,8 +344,10 @@ export function DownloadsView(props: DownloadsViewProps) {
 
           return (
             <Card
+              testID={`dl-card-${task().fileName}`}
               padding="sm"
-              class={isSelected() ? "border-primary bg-primary/5 gap-2.5" : "gap-2.5"}
+              selected={isSelected()}
+              class="gap-2.5"
             >
               <View class="flex-row items-center gap-2.5">
                 <If when={selectMode()}>

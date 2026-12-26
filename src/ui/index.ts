@@ -1,4 +1,10 @@
-export { confirmAction, type ConfirmActionOptions } from "./AlertDialog";
+export {
+  chooseAction,
+  confirmAction,
+  type ActionChoice,
+  type ChooseActionOptions,
+  type ConfirmActionOptions,
+} from "./AlertDialog";
 export {
   BottomNavBar,
   type BottomNavBarProps,

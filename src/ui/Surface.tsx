@@ -9,6 +9,10 @@ export interface CardProps {
   padding?: "none" | "sm" | "md" | "lg";
   /** Surface emphasis (default `"card"`). */
   surface?: "card" | "subtle";
+  /** Persistent selected emphasis (`border-primary bg-primary/5`) overriding surface tokens. */
+  selected?: boolean;
+  /** Stable test identifier on the card container. */
+  testID?: string;
   /** Layout-only classes from caller. */
   class?: string;
   children?: JSX.Element;
@@ -28,9 +32,13 @@ const CARD_SURFACE = {
 
 /** Bordered surface container using semantic radius and color tokens. */
 export function Card(props: CardProps) {
+  const surfaceClass = () =>
+    props.selected ? "border-primary bg-primary/5" : CARD_SURFACE[props.surface ?? "card"];
+
   return (
     <View
-      class={`rounded-(--radius-lg) border ${CARD_SURFACE[props.surface ?? "card"]} ${CARD_PADDING[props.padding ?? "md"]} ${props.class ?? ""}`}
+      testID={props.testID}
+      class={`rounded-(--radius-lg) border ${ROW_MOTION_CLASS} ${surfaceClass()} ${CARD_PADDING[props.padding ?? "md"]} ${props.class ?? ""}`}
     >
       {props.children}
     </View>

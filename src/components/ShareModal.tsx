@@ -6,6 +6,7 @@ import {
   Banner,
   Button,
   Card,
+  confirmAction,
   DialogHeader,
   EmptyState,
   Field,
@@ -47,6 +48,7 @@ export function ShareModal(props: ShareModalProps) {
   const shares = signal<ShareLink[]>([]);
   const loading = signal(false);
   const creating = signal(false);
+  const deleting = signal(false);
   const error = signal<string | null>(null);
   const selectedExpiry = signal<ExpiryId>("24h");
   const password = signal("");
@@ -127,13 +129,26 @@ export function ShareModal(props: ShareModalProps) {
 
   const handleDelete = async (hash: string) => {
     const cli = props.client();
-    if (!cli) return;
+    if (!cli || deleting()) return;
+    const confirmed = await confirmAction({
+      title: `删除「${fileName(props.path())}」的分享链接？`,
+      description: "删除后此分享链接将立即失效，需要时可重新创建。",
+      confirmLabel: "删除",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    batch(() => {
+      deleting.set(true);
+      error.set(null);
+    });
     try {
       await cli.deleteShare(hash);
       shares.update((prev) => prev.filter((s) => s.hash !== hash));
       props.onToast("已删除分享链接");
     } catch (err) {
       error.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      deleting.set(false);
     }
   };
 
@@ -229,7 +244,7 @@ export function ShareModal(props: ShareModalProps) {
 
           <Each of={shares()} key={(s) => s.hash}>
             {(share) => (
-              <Card padding="sm" class="gap-2.5">
+              <Card testID={`share-item-${share().hash}`} padding="sm" class="gap-2.5">
                 <View class="flex-row items-center justify-between gap-2">
                   <Text class="flex-1 line-clamp-1 text-xs font-medium text-foreground">
                     {props.client()?.fullShareUrl(share()) ?? share().hash}
@@ -259,9 +274,12 @@ export function ShareModal(props: ShareModalProps) {
                       onPress={() => void handleOpen(share())}
                     />
                     <Button
+                      testID={`delete-share-${share().hash}`}
                       variant="danger-soft"
                       size="sm"
                       label="删除"
+                      busy={deleting()}
+                      disabled={deleting()}
                       onPress={() => void handleDelete(share().hash)}
                     />
                   </View>

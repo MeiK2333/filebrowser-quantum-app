@@ -21,6 +21,7 @@ import {
   showToast,
   Switch,
   TextInput,
+  UiGalleryModal,
   type TabOption,
 } from "../ui";
 import { normalizeBaseUrl } from "../utils";
@@ -69,6 +70,7 @@ export interface SettingsViewProps {
 
 export function SettingsView(props: SettingsViewProps) {
   const section = signal<SettingsSection>("root");
+  const uiGalleryOpen = signal(false);
   const dialogOpen = signal(false);
   const editingId = signal<string | null>(null);
   const connectMode = signal(false);
@@ -334,11 +336,24 @@ export function SettingsView(props: SettingsViewProps) {
                 <PressableRow
                   testID="settings-entry-download"
                   onPress={() => section.set("download")}
-                  class="min-h-14 flex-row items-center justify-between gap-3 px-4 py-3"
+                  class="min-h-14 flex-row items-center justify-between gap-3 border-b border-border px-4 py-3"
                 >
                   <View class="shrink-0 flex-row items-center gap-3">
                     <Icon name="download" size="md" color="muted-foreground" />
                     <Text class="text-base font-medium text-foreground">下载</Text>
+                  </View>
+                  <Icon name="chevronRight" size="sm" color="muted-foreground" />
+                </PressableRow>
+
+                <PressableRow
+                  testID="open-ui-gallery-btn"
+                  accessibilityLabel="界面组件预览"
+                  onPress={() => uiGalleryOpen.set(true)}
+                  class="min-h-14 flex-row items-center justify-between gap-3 px-4 py-3"
+                >
+                  <View class="shrink-0 flex-row items-center gap-3">
+                    <Icon name="palette" size="md" color="muted-foreground" />
+                    <Text class="text-base font-medium text-foreground">界面组件预览</Text>
                   </View>
                   <Icon name="chevronRight" size="sm" color="muted-foreground" />
                 </PressableRow>
@@ -609,6 +624,11 @@ export function SettingsView(props: SettingsViewProps) {
           </View>
         </View>
       </ModalDialog>
+
+      <UiGalleryModal
+        open={() => uiGalleryOpen()}
+        onClose={() => uiGalleryOpen.set(false)}
+      />
     </View>
   );
 }

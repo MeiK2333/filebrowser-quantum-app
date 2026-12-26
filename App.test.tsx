@@ -1,4 +1,4 @@
-import { describe, expect, open, test } from "nsh/test";
+import { describe, expect, open, test, type StubRequest, type StubResponse } from "nsh/test";
 
 const MOCK_USER = {
   username: "admin",
@@ -17,6 +17,47 @@ const MOCK_USER = {
   ],
   permissions: { api: true, admin: true, share: true },
 };
+
+type OpenedApp = Awaited<ReturnType<typeof open>>;
+type MockNetworkMap = Record<
+  string,
+  StubResponse | ((req: StubRequest) => StubResponse)
+>;
+
+function baseMockNetwork(resourcesBody?: Record<string, unknown>): MockNetworkMap {
+  return {
+    "POST http://192.168.3.10:8080/api/auth/login*": {
+      status: 200,
+      body: "mock-jwt-token",
+    },
+    "GET http://192.168.3.10:8080/api/users*": {
+      status: 200,
+      body: MOCK_USER,
+    },
+    "GET http://192.168.3.10:8080/api/resources*": {
+      status: 200,
+      body: resourcesBody ?? {
+        name: "ROMS",
+        path: "/",
+        source: "ROMS",
+        type: "directory",
+        size: 4096,
+        folders: [
+          { name: "IMGS", size: 4096, type: "directory", modified: "2026-12-25T04:09:16+08:00" },
+        ],
+        files: [],
+      },
+    },
+  };
+}
+
+async function loginWithMock(app: OpenedApp): Promise<void> {
+  await app.waitFor("id:login-screen");
+  await app.type("id:login-url-input", "http://192.168.3.10:8080");
+  await app.type("id:login-username-input", "admin");
+  await app.type("id:login-password-input", "admin");
+  await app.press("id:login-connect-btn");
+}
 
 describe("FileBrowser Quantum Android App (Mocked)", () => {
   test("connects, lists folders, creates folder, renames, uploads, edits, and deletes", async () => {
@@ -356,7 +397,7 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.back();
     await app.waitUntil(() => !app.shows("id:create-newfile-btn"));
 
-    // 3. Settings root lists three entries; subpage back returns to root, then Home tab
+    // 3. Settings root lists entries; subpage back returns to root, then Home tab
     await app.press("id:nav-tab-settings");
     await app.waitFor("id:settings-view");
     await app.waitFor("id:settings-entry-account");
@@ -365,7 +406,7 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     expect(app.shows("id:logout-btn")).toBe(false);
     expect(app.shows("id:theme-dark")).toBe(false);
     expect(app.shows("id:concurrent-downloads-select")).toBe(false);
-    expect(app.texts("id:settings-view")).toContain("admin");
+    expect(app.texts("id:settings-view").join("")).toContain("admin");
     expect(app.layout("id:settings-entry-account")!.y).toBeLessThan(
       app.layout("id:settings-entry-general")!.y,
     );
@@ -565,7 +606,7 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.waitFor("id:settings-view");
     const settingsText = () => app.texts("id:settings-view").join("");
     await app.waitFor("id:settings-entry-account");
-    expect(app.texts("id:settings-view")).toContain("admin");
+    expect(app.texts("id:settings-view").join("")).toContain("admin");
     expect(settingsText()).not.toContain("用户：admin");
     expect(app.shows("id:concurrent-downloads-select")).toBe(false);
     expect(app.shows("id:account-add-btn")).toBe(false);
@@ -1447,6 +1488,397 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:ul-item-alpha.jpg");
     expect(app.shows("id:preview-modal")).toBe(false);
     await app.press("id:uploads-batch-cancel-btn");
+  });
+
+  test("opens UI gallery from settings root, exercises added components, and returns via back", async () => {
+    const app = await open("./App.tsx", {
+      platform: "android",
+      colorScheme: "light",
+      network: baseMockNetwork(),
+    });
+
+    await loginWithMock(app);
+    await app.waitFor("id:home-view");
+    await app.press("id:nav-tab-settings");
+    await app.waitFor("id:settings-entry-download");
+    await app.waitFor("id:open-ui-gallery-btn");
+    expect(app.layout("id:settings-entry-download")!.y).toBeLessThan(
+      app.layout("id:open-ui-gallery-btn")!.y,
+    );
+
+    await app.press("id:open-ui-gallery-btn");
+    await app.waitFor("id:ui-gallery-modal");
+    expect(app.shows("id:gallery-btn-danger-ghost")).toBe(true);
+    expect(app.shows("id:gallery-btn-media")).toBe(true);
+    expect(app.shows("id:gallery-textarea")).toBe(true);
+    expect(app.shows("id:gallery-bottom-nav")).toBe(true);
+
+    await app.type("id:gallery-textarea", " // edited");
+    expect(app.value("id:gallery-textarea")).toContain("// edited");
+
+    // Select trigger opens options and applies the picked label to the trigger.
+    await app.press("id:gallery-select");
+    await app.waitFor("text:选项 B");
+    await app.press("text:选项 B");
+    await app.waitUntil(() => app.texts("id:gallery-select").join("").includes("选项 B"));
+
+    await app.press("id:gallery-nav-downloads");
+    await app.waitUntil(() => app.accessibility("id:gallery-nav-downloads")?.selected === true);
+
+    await app.press("id:gallery-pressable-row");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("点击了 PressableRow")),
+    );
+
+    await app.press("id:gallery-selectable-card-row");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("SelectableCard（未选中")),
+    );
+
+    const scrollToControl = async (selector: string) => {
+      for (let i = 0; i < 16; i++) {
+        const box = app.layout(selector);
+        if (box && !box.clipped && box.y > 80 && box.y + box.height < 800) return;
+        await app.drag("id:ui-gallery-scroll", { y: -300 }, { hold: 0 });
+      }
+      throw new Error(`Gallery control ${selector} did not scroll into view`);
+    };
+
+    // BottomSheet demo from gallery.
+    await scrollToControl("id:gallery-open-sheet-btn");
+    await app.press("id:gallery-open-sheet-btn");
+    await app.waitFor("id:gallery-sheet-action");
+    await app.press("id:gallery-sheet-action");
+    await app.waitUntil(() => !app.shows("id:gallery-sheet-action"));
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("已触发 Sheet 普通操作")),
+    );
+
+    // Nested modal variant closes independently without dismissing the gallery.
+    await scrollToControl("id:gallery-open-modal-btn");
+    await app.press("id:gallery-open-modal-btn");
+    await app.waitFor("id:gallery-sample-modal");
+    await app.press("id:gallery-sample-modal-ok");
+    await app.waitUntil(() => !app.shows("id:gallery-sample-modal"));
+    expect(app.shows("id:ui-gallery-modal")).toBe(true);
+
+    // confirmAction and chooseAction demos resolve with the chosen native dialog button.
+    const dialogLog: { title?: string | null; buttons: string[] }[] = [];
+    let reply: string | null = "取消";
+    app.onDialog((d) => {
+      dialogLog.push({ title: d.title, buttons: [...d.buttons] });
+      return reply;
+    });
+
+    await scrollToControl("id:gallery-confirm-btn");
+    await app.press("id:gallery-confirm-btn");
+    await app.waitUntil(() => dialogLog.length === 1);
+    expect(dialogLog[0].title).toBe("删除「notes.txt」？");
+    expect(dialogLog[0].buttons.length).toBe(2);
+    expect(dialogLog[0].buttons).toContain("取消");
+    expect(dialogLog[0].buttons).toContain("删除");
+
+    await scrollToControl("id:gallery-choose-btn");
+    reply = "仅删记录";
+    await app.press("id:gallery-choose-btn");
+    await app.waitUntil(() => dialogLog.length === 2);
+    expect(dialogLog[1].buttons.length).toBe(3);
+    expect(dialogLog[1].buttons).toContain("取消");
+    expect(dialogLog[1].buttons).toContain("仅删记录");
+    expect(dialogLog[1].buttons).toContain("删除记录和文件");
+    await app.waitUntil(() =>
+      app.texts().some((t) => t.includes("已选择：仅删记录")),
+    );
+
+    // Android back closes only the gallery modal, leaving settings on its root page.
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:ui-gallery-modal"));
+    expect(app.shows("id:settings-view")).toBe(true);
+    expect(app.shows("id:open-ui-gallery-btn")).toBe(true);
+    expect(app.shows("id:logout-btn")).toBe(false);
+  });
+
+  test("asks for confirmation before deleting share links and only deletes after confirm", async () => {
+    let sharesData = [
+      {
+        hash: "abc123",
+        path: "/notes.txt",
+        source: "ROMS",
+        shareURL: "/public/share/abc123",
+        expire: 0,
+        hasPassword: false,
+      },
+    ];
+    const deletedHashes: string[] = [];
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        ...baseMockNetwork({
+          name: "ROMS",
+          path: "/",
+          source: "ROMS",
+          type: "directory",
+          size: 4096,
+          folders: [],
+          files: [
+            { name: "notes.txt", size: 12, type: "text/plain", modified: "2026-12-25T04:09:16+08:00" },
+          ],
+        }),
+        "GET http://192.168.3.10:8080/api/share*": () => ({
+          status: 200,
+          body: sharesData,
+        }),
+        "DELETE http://192.168.3.10:8080/api/share*": (req) => {
+          const hash = new URL(req.url).searchParams.get("hash") ?? "";
+          deletedHashes.push(hash);
+          sharesData = sharesData.filter((s) => s.hash !== hash);
+          return { status: 200, body: {} };
+        },
+      },
+    });
+
+    await loginWithMock(app);
+    await app.waitFor("text:notes.txt");
+    await app.press("id:item-more-notes.txt");
+    await app.waitFor("id:sheet-share-link-btn");
+    await app.press("id:sheet-share-link-btn");
+    await app.waitFor("id:share-modal");
+    await app.waitFor("id:share-item-abc123");
+    await app.waitFor("id:delete-share-abc123");
+
+    let dialogTitle: string | null | undefined;
+    let dialogButtons: string[] = [];
+    app.onDialog((d) => {
+      dialogTitle = d.title;
+      dialogButtons = d.buttons;
+      return "取消";
+    });
+
+    // Cancel path: dialog names the file's share link, nothing is deleted.
+    await app.press("id:delete-share-abc123");
+    await app.waitUntil(() => dialogTitle !== undefined);
+    expect(dialogTitle).toBe("删除「notes.txt」的分享链接？");
+    expect(dialogButtons.length).toBe(2);
+    expect(dialogButtons).toContain("取消");
+    expect(dialogButtons).toContain("删除");
+    expect(deletedHashes.length).toBe(0);
+    expect(app.shows("id:share-item-abc123")).toBe(true);
+
+    // Confirm path: DELETE /api/share runs once with the share hash and removes the row.
+    app.onDialog(() => "删除");
+    await app.press("id:delete-share-abc123");
+    await app.waitUntil(() => deletedHashes.length === 1);
+    expect(deletedHashes).toEqual(["abc123"]);
+    await app.waitUntil(() => !app.shows("id:share-item-abc123"));
+    expect(app.texts().some((t) => t.includes("暂无分享链接"))).toBe(true);
+
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:share-modal"));
+  });
+
+  test("drives upload card selected styling through Card selected prop", async () => {
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        ...baseMockNetwork(),
+        "POST http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: "ok",
+        },
+      },
+    });
+
+    await loginWithMock(app);
+    await app.waitFor("id:top-create-btn");
+    app.onPick(() => [
+      {
+        name: "alpha.txt",
+        type: "text/plain",
+        data: new TextEncoder().encode("alpha contents"),
+      },
+    ]);
+    await app.press("id:top-create-btn");
+    await app.waitFor("id:create-upload-file-btn");
+    await app.press("id:create-upload-file-btn");
+    await app.press("id:nav-tab-uploads");
+    await app.waitFor("id:ul-card-alpha.txt");
+    await app.waitFor("id:ul-remove-alpha.txt");
+
+    const idleBorders = app.viewStyle("id:ul-card-alpha.txt")?.borderColors ?? null;
+
+    await app.longPress("id:ul-item-alpha.txt");
+    await app.waitFor("id:uploads-batch-bar");
+    await app.waitUntil(() => app.accessibility("id:ul-item-alpha.txt")?.selected === true);
+    await app.waitUntil(() => {
+      const current = app.viewStyle("id:ul-card-alpha.txt")?.borderColors ?? null;
+      return JSON.stringify(current) !== JSON.stringify(idleBorders);
+    });
+    expect(app.shows("id:bottom-nav-bar")).toBe(false);
+
+    await app.press("id:uploads-batch-cancel-btn");
+    await app.waitUntil(() => !app.shows("id:uploads-batch-bar"));
+    await app.waitUntil(() => {
+      const current = app.viewStyle("id:ul-card-alpha.txt")?.borderColors ?? null;
+      return JSON.stringify(current) === JSON.stringify(idleBorders);
+    });
+    expect(app.shows("id:bottom-nav-bar")).toBe(true);
+  });
+
+  test("routes download delete confirmations through ui helpers for single and batch actions", async () => {
+    type FakeTask = {
+      id: string;
+      fileName: string;
+      localPath: string;
+      url: string;
+      source: string;
+      remotePath: string;
+      serverName: string;
+      mimeType: string;
+      status: string;
+      downloadedBytes: number;
+      totalBytes: number;
+      speedBytesPerSec: number;
+      resumable: boolean;
+      error: string | null;
+      fileMissing: boolean;
+      createdAt: number;
+      updatedAt: number;
+      completedAt: number | null;
+    };
+
+    const makeTask = (id: string, fileName: string, status: string): FakeTask => ({
+      id,
+      fileName,
+      localPath: `/mock/downloads/${fileName}`,
+      url: `http://192.168.3.10:8080/api/resources/download?source=ROMS&file=${fileName}`,
+      source: "ROMS",
+      remotePath: `/${fileName}`,
+      serverName: "Mock NAS",
+      mimeType: status === "failed" ? "application/zip" : "text/plain",
+      status,
+      downloadedBytes: status === "completed" ? 10 : 0,
+      totalBytes: status === "completed" ? 10 : 100,
+      speedBytesPerSec: 0,
+      resumable: true,
+      error: status === "failed" ? "mock failure" : null,
+      fileMissing: false,
+      createdAt: 1,
+      updatedAt: 1,
+      completedAt: status === "completed" ? 1 : null,
+    });
+
+    // Value stand-ins keep sync `Downloader.list`/`storageStats` synchronous (JSON snapshot).
+    const taskSnapshot: FakeTask[] = [
+      makeTask("t-done", "keep.txt", "completed"),
+      makeTask("t-fail", "broken.zip", "failed"),
+      makeTask("t-extra", "extra.zip", "failed"),
+    ];
+    const singleRemoveCalls: { id: string; deleteFile: boolean }[] = [];
+    const batchRemoveCalls: { ids: string[]; deleteFiles: boolean }[] = [];
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: baseMockNetwork(),
+      modules: {
+        "fbq-downloader": {
+          "Downloader.list": taskSnapshot,
+          "Downloader.storageStats": {
+            downloadsDir: "/mock/downloads",
+            completedCount: 1,
+            activeCount: 0,
+            totalBytes: 100,
+          },
+          "Downloader.setMaxConcurrent": null,
+          "Downloader.remove": (id: string, deleteFile: boolean) => {
+            singleRemoveCalls.push({ id, deleteFile });
+            return true;
+          },
+          "Downloader.removeBatch": (ids: string[], deleteFiles: boolean) => {
+            batchRemoveCalls.push({ ids: [...ids], deleteFiles });
+            return ids.length;
+          },
+        },
+      },
+    });
+
+    await loginWithMock(app);
+    await app.waitFor("id:home-view");
+    await app.press("id:nav-tab-downloads");
+    await app.waitFor("id:dl-more-keep.txt");
+    await app.waitFor("id:dl-more-broken.zip");
+    await app.waitFor("id:dl-more-extra.zip");
+
+    const dialogLog: { title?: string | null; buttons: string[] }[] = [];
+    let reply: string | null = "取消";
+    app.onDialog((d) => {
+      dialogLog.push({ title: d.title, buttons: [...d.buttons] });
+      return reply;
+    });
+
+    const openAndDeleteSingle = async (moreTestID: string) => {
+      const beforeDialogs = dialogLog.length;
+      await app.press(`id:${moreTestID}`);
+      await app.waitFor("id:dl-sheet-delete-btn");
+      await app.press("id:dl-sheet-delete-btn");
+      await app.waitUntil(() => dialogLog.length === beforeDialogs + 1);
+      await app.waitUntil(() => !app.shows("id:dl-sheet-delete-btn"));
+      return dialogLog.at(-1)!;
+    };
+
+    // 1. Completed task three-way choice (cancel + 仅删记录 + 删除记录和文件) via chooseAction.
+    reply = "取消";
+    const firstCancel = await openAndDeleteSingle("dl-more-keep.txt");
+    expect(firstCancel.title).toBe("删除「keep.txt」？");
+    expect(firstCancel.buttons.length).toBe(3);
+    expect(firstCancel.buttons).toContain("取消");
+    expect(firstCancel.buttons).toContain("仅删记录");
+    expect(firstCancel.buttons).toContain("删除记录和文件");
+    expect(singleRemoveCalls.length).toBe(0);
+
+    // Record-only choice calls Downloader.remove with deleteFile=false.
+    reply = "仅删记录";
+    await openAndDeleteSingle("dl-more-keep.txt");
+    await app.waitUntil(() => singleRemoveCalls.length === 1);
+    expect(singleRemoveCalls[0]).toEqual({ id: "t-done", deleteFile: false });
+
+    // Destructive choice calls Downloader.remove with deleteFile=true.
+    reply = "删除记录和文件";
+    await openAndDeleteSingle("dl-more-keep.txt");
+    await app.waitUntil(() => singleRemoveCalls.length === 2);
+    expect(singleRemoveCalls[1]).toEqual({ id: "t-done", deleteFile: true });
+
+    // 2. Non-completed single delete uses two-option confirmAction.
+    reply = "取消";
+    const secondCancel = await openAndDeleteSingle("dl-more-broken.zip");
+    expect(secondCancel.title).toBe("删除下载任务「broken.zip」？");
+    expect(secondCancel.buttons.length).toBe(2);
+    expect(secondCancel.buttons).toContain("取消");
+    expect(secondCancel.buttons).toContain("删除");
+    expect(singleRemoveCalls.length).toBe(2);
+
+    reply = "删除";
+    await openAndDeleteSingle("dl-more-broken.zip");
+    await app.waitUntil(() => singleRemoveCalls.length === 3);
+    expect(singleRemoveCalls[2]).toEqual({ id: "t-fail", deleteFile: true });
+
+    // 3. Batch record-only delete also uses two-option confirmAction and Card selected state.
+    const idleCardBorders = app.viewStyle("id:dl-card-extra.zip")?.borderColors ?? null;
+    await app.longPress("label:extra.zip");
+    await app.waitFor("id:downloads-batch-bar");
+    await app.waitUntil(() => {
+      const current = app.viewStyle("id:dl-card-extra.zip")?.borderColors ?? null;
+      return JSON.stringify(current) !== JSON.stringify(idleCardBorders);
+    });
+
+    reply = "仅删记录";
+    await app.press("id:downloads-batch-delete-records-btn");
+    await app.waitUntil(() => batchRemoveCalls.length === 1);
+    expect(batchRemoveCalls[0]).toEqual({ ids: ["t-extra"], deleteFiles: false });
+    await app.waitUntil(() => !app.shows("id:downloads-batch-bar"));
+    expect(dialogLog.at(-1)?.title).toBe("移除选中的 1 条下载记录？");
+    expect(dialogLog.at(-1)?.buttons.length).toBe(2);
+    expect(dialogLog.at(-1)?.buttons).toContain("仅删记录");
   });
 });
 

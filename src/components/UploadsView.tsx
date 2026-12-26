@@ -270,8 +270,10 @@ export function UploadsView(props: UploadsViewProps) {
 
           return (
             <Card
+              testID={`ul-card-${task().fileName}`}
               padding="sm"
-              class={selectMode() && isSelected() ? "border-primary bg-primary/5 gap-2" : "gap-2"}
+              selected={selectMode() && isSelected()}
+              class="gap-2"
             >
               <View class="flex-row items-center gap-3">
                 <If when={selectMode()}>
