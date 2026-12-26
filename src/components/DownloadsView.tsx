@@ -305,19 +305,6 @@ export function DownloadsView(props: DownloadsViewProps) {
 
   return (
     <View testID="downloads-view" class="flex-1 bg-background min-h-0">
-      {/* Top Header */}
-      <If when={downloadTasks().length > 0}>
-        <View class="flex-row items-center justify-end gap-2 border-b border-border bg-card ps-4 pe-2.5 py-2.5">
-          <Button
-            testID="downloads-manage-btn"
-            variant={selectMode() ? "primary" : "secondary"}
-            size="sm"
-            label={selectMode() ? "完成" : "管理"}
-            onPress={() => setSelectMode(!selectMode())}
-          />
-        </View>
-      </If>
-
       {/* Filter Tabs */}
       <View class="border-b border-border bg-card px-3.5 py-2">
         <SegmentedTabs

@@ -89,7 +89,7 @@ export function UploadsView(props: UploadsViewProps) {
         <IconButton
           testID="uploads-add-btn"
           icon="plus"
-          variant="primary"
+          variant="secondary"
           size="sm"
           disabled={!props.canCreate()}
           hasPopup={true}

@@ -787,7 +787,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
               <IconButton
                 testID="top-create-btn"
                 icon="plus"
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 disabled={!canCreate()}
                 expanded={createMenuOpen()}
