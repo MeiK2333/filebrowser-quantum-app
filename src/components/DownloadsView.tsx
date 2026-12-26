@@ -383,6 +383,7 @@ export function DownloadsView(props: DownloadsViewProps) {
                   <View class="flex-row items-center gap-3 py-0.5 pe-1">
                     <CategoryThumbnail
                       category={cat()}
+                      name={task().fileName}
                       previewUrl={taskThumbnailUrl(task())}
                       size="md"
                     />

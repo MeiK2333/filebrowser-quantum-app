@@ -1,5 +1,6 @@
 import { Image, Text, View, type JSX } from "nsh";
 import type { FileCategory } from "../types";
+import { fileExtension } from "../utils";
 import { Icon, type ColorTokenName, type IconName, type IconSize } from "./Icon";
 import { FOCUS_RING_CLASS, ROW_MOTION_CLASS } from "./motion";
 
@@ -168,16 +169,16 @@ export function EmptyState(props: EmptyStateProps) {
 
 const CATEGORY_META: Record<
   FileCategory,
-  { icon: IconName; bgClass: string; color: ColorTokenName }
+  { icon: IconName; bgClass: string; textClass: string; color: ColorTokenName }
 > = {
-  folder: { icon: "folder", bgClass: "bg-category-folder/15", color: "category-folder" },
-  image: { icon: "image", bgClass: "bg-category-image/15", color: "category-image" },
-  video: { icon: "video", bgClass: "bg-category-video/15", color: "category-video" },
-  audio: { icon: "music", bgClass: "bg-category-audio/15", color: "category-audio" },
-  text: { icon: "fileText", bgClass: "bg-category-text/15", color: "category-text" },
-  archive: { icon: "fileArchive", bgClass: "bg-category-archive/15", color: "category-archive" },
-  pdf: { icon: "fileText", bgClass: "bg-category-pdf/15", color: "category-pdf" },
-  other: { icon: "file", bgClass: "bg-category-other/15", color: "category-other" },
+  folder: { icon: "folder", bgClass: "bg-category-folder/15", textClass: "text-category-folder", color: "category-folder" },
+  image: { icon: "image", bgClass: "bg-category-image/15", textClass: "text-category-image", color: "category-image" },
+  video: { icon: "video", bgClass: "bg-category-video/15", textClass: "text-category-video", color: "category-video" },
+  audio: { icon: "music", bgClass: "bg-category-audio/15", textClass: "text-category-audio", color: "category-audio" },
+  text: { icon: "fileText", bgClass: "bg-category-text/15", textClass: "text-category-text", color: "category-text" },
+  archive: { icon: "fileArchive", bgClass: "bg-category-archive/15", textClass: "text-category-archive", color: "category-archive" },
+  pdf: { icon: "fileText", bgClass: "bg-category-pdf/15", textClass: "text-category-pdf", color: "category-pdf" },
+  other: { icon: "file", bgClass: "bg-category-other/15", textClass: "text-category-other", color: "category-other" },
 };
 
 export type ThumbnailSize = "sm" | "md" | "lg" | "tile";
@@ -196,26 +197,48 @@ const THUMB_ICON: Record<ThumbnailSize, IconSize> = {
   tile: "xl",
 };
 
+const THUMB_EXT_TEXT: Record<ThumbnailSize, string> = {
+  sm: "text-xs",
+  md: "text-xs",
+  lg: "text-base",
+  tile: "text-lg",
+};
+
 export interface CategoryThumbnailProps {
   /** Semantic file category. */
   category: FileCategory;
+  /** File name used to render an uppercase extension label when there is no preview image. */
+  name?: string;
   /** Optional preview image URL (used when available for images). */
   previewUrl?: string | null;
   /** Thumbnail size slot (default `"md"`). */
   size?: ThumbnailSize;
 }
 
-/** File/folder visual badge or preview thumbnail driven exclusively by semantic category tokens. */
+/** Preview image when available, otherwise an uppercase extension label or category icon badge. */
 export function CategoryThumbnail(props: CategoryThumbnailProps) {
   const size = () => props.size ?? "md";
   const meta = () => CATEGORY_META[props.category];
+  const ext = () =>
+    props.category === "folder" || !props.name
+      ? ""
+      : fileExtension(props.name).toUpperCase();
 
   return (
     <If
       when={Boolean(props.previewUrl)}
       else={
         <View class={`items-center justify-center ${THUMB_BOX[size()]} ${meta().bgClass}`}>
-          <Icon name={meta().icon} size={THUMB_ICON[size()]} color={meta().color} />
+          <If
+            when={Boolean(ext())}
+            else={<Icon name={meta().icon} size={THUMB_ICON[size()]} color={meta().color} />}
+          >
+            <Text
+              class={`line-clamp-1 max-w-full px-0.5 text-center font-semibold ${THUMB_EXT_TEXT[size()]} ${meta().textClass}`}
+            >
+              {ext()}
+            </Text>
+          </If>
         </View>
       }
     >

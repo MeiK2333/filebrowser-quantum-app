@@ -159,7 +159,7 @@ export function UploadsView(props: UploadsViewProps) {
           return (
             <Card padding="sm" class="gap-2">
               <View class="flex-row items-center gap-3">
-                <CategoryThumbnail category={cat()} size="md" />
+                <CategoryThumbnail category={cat()} name={task().fileName} size="md" />
                 <View class="flex-1 min-w-0 gap-1">
                   <View class="flex-row items-center gap-1.5">
                     <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">

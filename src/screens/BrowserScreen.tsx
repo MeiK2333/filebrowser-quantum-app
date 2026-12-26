@@ -1038,6 +1038,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
                         <View class="flex-row items-center gap-3 py-0.5 pe-1">
                           <CategoryThumbnail
                             category={getFileCategory(item())}
+                            name={item().name}
                             previewUrl={previewUrlForItem(item())}
                             size="md"
                           />
@@ -1113,6 +1114,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
                         >
                           <CategoryThumbnail
                             category={getFileCategory(item())}
+                            name={item().name}
                             previewUrl={previewUrlForItem(item())}
                             size="tile"
                           />
@@ -1190,7 +1192,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
                   onPress={() => openSearchResult(res())}
                 >
                   <View class="flex-row items-center gap-3 px-1 py-1">
-                    <CategoryThumbnail category={cat()} size="sm" />
+                    <CategoryThumbnail category={cat()} name={fileName(res().path)} size="sm" />
                     <View class="flex-1 min-w-0 gap-0.5">
                       <Text class="line-clamp-1 text-sm font-medium text-foreground">
                         {fileName(res().path)}

@@ -138,13 +138,13 @@ export function UiGalleryModal(props: UiGalleryModalProps) {
             <Banner tone="destructive" message="连接失败：服务器返回 401" />
             <View class="flex-row flex-wrap gap-2.5 pt-1">
               <CategoryThumbnail category="folder" size="sm" />
-              <CategoryThumbnail category="image" size="sm" />
-              <CategoryThumbnail category="video" size="sm" />
-              <CategoryThumbnail category="audio" size="sm" />
-              <CategoryThumbnail category="text" size="sm" />
-              <CategoryThumbnail category="archive" size="sm" />
-              <CategoryThumbnail category="pdf" size="sm" />
-              <CategoryThumbnail category="other" size="sm" />
+              <CategoryThumbnail category="image" name="photo.jpg" size="sm" />
+              <CategoryThumbnail category="video" name="clip.mp4" size="sm" />
+              <CategoryThumbnail category="audio" name="track.flac" size="sm" />
+              <CategoryThumbnail category="text" name="notes.md" size="sm" />
+              <CategoryThumbnail category="archive" name="backup.zip" size="sm" />
+              <CategoryThumbnail category="pdf" name="doc.pdf" size="sm" />
+              <CategoryThumbnail category="other" name="data.xyz" size="sm" />
             </View>
           </Card>
         </View>

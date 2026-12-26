@@ -261,7 +261,7 @@ export function ShareUploadModal(props: ShareUploadModalProps) {
                   getFileCategory({ name: item().name, type: item().mimeType });
                 return (
                   <View class="flex-row items-center gap-2 rounded-(--radius-sm) border border-border/70 bg-card px-2.5 py-1.5">
-                    <CategoryThumbnail category={category()} size="sm" />
+                    <CategoryThumbnail category={category()} name={item().name} size="sm" />
                     <View class="flex-1 min-w-0">
                       <Text class="line-clamp-1 text-xs font-medium text-foreground">
                         {item().name}
