@@ -779,11 +779,17 @@ export function BrowserScreen(props: BrowserScreenProps) {
                 icon="plus"
                 variant="secondary"
                 size="sm"
-                disabled={!canCreate()}
+                dimmed={!canCreate()}
                 expanded={createMenuOpen()}
                 hasPopup={true}
                 accessibilityLabel="新建与上传"
-                onPress={() => createMenuOpen.set(true)}
+                onPress={() => {
+                  if (!canCreate()) {
+                    props.onToast("当前数据源无新建或上传权限", "warning");
+                    return;
+                  }
+                  createMenuOpen.set(true);
+                }}
               />
 
               <IconButton

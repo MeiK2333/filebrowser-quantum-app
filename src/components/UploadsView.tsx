@@ -91,10 +91,16 @@ export function UploadsView(props: UploadsViewProps) {
           icon="plus"
           variant="secondary"
           size="sm"
-          disabled={!props.canCreate()}
+          dimmed={!props.canCreate()}
           hasPopup={true}
           accessibilityLabel="上传"
-          onPress={() => uploadMenuOpen.set(true)}
+          onPress={() => {
+            if (!props.canCreate()) {
+              props.onToast("当前账号没有可上传的数据源权限", "warning");
+              return;
+            }
+            uploadMenuOpen.set(true);
+          }}
         />
       </View>
 

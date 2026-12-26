@@ -188,6 +188,8 @@ export interface IconButtonProps {
   size?: ButtonSize;
   /** Disables interaction. */
   disabled?: boolean;
+  /** Applies the disabled dimmed opacity while keeping press handling enabled. */
+  dimmed?: boolean;
   /** Persistent selected state. */
   selected?: boolean;
   /** Expanded state for popup/sheet triggers. */
@@ -225,7 +227,7 @@ export function IconButton(props: IconButtonProps) {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={ICON_BTN_HIT_SLOP[size()]}
       onPress={props.onPress}
-      class={`items-center justify-center disabled:opacity-45 ${FOCUS_RING_CLASS} ${ICON_BUTTON_MOTION_CLASS} ${ICON_BTN_BOX[size()]} ${VARIANT_CONTAINER[variant()]} ${props.class ?? ""}`}
+      class={`items-center justify-center disabled:opacity-45 ${props.dimmed ? "opacity-45" : ""} ${FOCUS_RING_CLASS} ${ICON_BUTTON_MOTION_CLASS} ${ICON_BTN_BOX[size()]} ${VARIANT_CONTAINER[variant()]} ${props.class ?? ""}`}
     >
       <View class="items-center justify-center">
         <Icon name={props.icon} size={ICON_BTN_GLYPH[size()]} color={iconColor()} />
