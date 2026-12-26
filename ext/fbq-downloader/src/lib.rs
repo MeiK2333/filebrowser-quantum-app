@@ -3,11 +3,13 @@
 #[cfg(target_os = "android")]
 mod android;
 mod engine;
+mod preview;
 mod upload;
 
 use nsh_core::prelude::*;
 
 use crate::engine::{EnqueueParams, StorageStatsData, TaskSnapshot, global_engine};
+use crate::preview::{PreviewMediaRequest, prepare_playable_media_async};
 use crate::upload::{LocalUploadRequest, stat_local_file, upload_local_file_async};
 
 /// What the nshm exports to TSX, imported from `fbq-downloader`.
@@ -328,6 +330,34 @@ pub struct LocalUploadResult {
     pub message: Option<String>,
 }
 
+/// Options for preparing a cached local copy for native video/audio playback.
+#[derive(Debug, Clone, JsObject)]
+pub struct PreparePlayableMediaOptions {
+    /// Full HTTP/HTTPS download URL (auth goes in `auth_token`, not the query string).
+    pub url: String,
+    /// Optional Bearer token for the `Authorization` header.
+    pub auth_token: Option<String>,
+    /// Stable cache key (typically source + remote path).
+    pub cache_key: String,
+    /// Original file name, used only to preserve a safe file extension.
+    pub file_name: String,
+}
+
+/// Result of preparing a local playable media copy in the app cache.
+#[derive(Debug, Clone, JsObject)]
+pub struct PlayableMediaResult {
+    /// Whether the local copy is ready for playback.
+    pub ok: bool,
+    /// `file://` URL to pass to the native player when `ok` is true.
+    #[prop(nullable)]
+    pub file_url: Option<String>,
+    /// Number of non-zero `ctts` flags fields normalized to 0 in the local copy.
+    pub patched_count: u32,
+    /// Error detail when `ok` is false.
+    #[prop(nullable)]
+    pub message: Option<String>,
+}
+
 /// Native local-file stat and streaming HTTP upload helpers for incoming shared files.
 #[module]
 pub struct LocalFiles;
@@ -359,6 +389,31 @@ impl LocalFiles {
             Ok::<_, JsError>(LocalUploadResult {
                 ok: outcome.ok,
                 status: outcome.status as u32,
+                message: outcome.message,
+            })
+        })
+    }
+
+    /// Downloads a remote video into the app cache off the UI thread and zeroes non-compliant
+    /// `ctts` flags in the local copy so Android's MPEG4 extractor can read it. Never modifies
+    /// the remote file. Reuses an already prepared cache file when present.
+    pub fn prepare_playable_media(
+        sys: System,
+        options: PreparePlayableMediaOptions,
+    ) -> Later<PlayableMediaResult> {
+        let base_dir = sys.paths.cache_dir.or(sys.data_dir);
+        let req = PreviewMediaRequest {
+            url: options.url,
+            auth_token: options.auth_token,
+            cache_key: options.cache_key,
+            file_name: options.file_name,
+        };
+        Later::new(async move {
+            let outcome = prepare_playable_media_async(base_dir, req).await;
+            Ok::<_, JsError>(PlayableMediaResult {
+                ok: outcome.ok,
+                file_url: outcome.file_url,
+                patched_count: outcome.patched_ctts,
                 message: outcome.message,
             })
         })

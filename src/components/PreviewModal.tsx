@@ -10,8 +10,10 @@ import {
   Text,
   Video,
   View,
+  type VideoRef,
 } from "nsh";
 import type { FileBrowserClient } from "../api";
+import { LocalFiles } from "fbq-downloader";
 import {
   openDownloadedExternally,
   readDownloadedText,
@@ -27,6 +29,7 @@ import {
   IconButton,
   ModalDialog,
   MOTION,
+  Slider,
   Textarea,
   type ToastTone,
 } from "../ui";
@@ -83,6 +86,16 @@ export function PreviewModal(props: PreviewModalProps) {
   let activePlayer: AudioPlayer | null = null;
   let loadSeq = 0;
 
+  // Video player state (custom controls inside the modal, not the native MediaController popup)
+  const videoPlaying = signal(true);
+  const videoTime = signal(0);
+  const videoDuration = signal(0);
+  const videoScrubbing = signal(false);
+  const videoFallbackUrl = signal<string | null>(null);
+  const videoFallbackLoading = signal(false);
+  let videoRef: VideoRef | null = null;
+  let videoFallbackTried = false;
+
   const disposeAudio = () => {
     if (activePlayer) {
       try {
@@ -135,6 +148,7 @@ export function PreviewModal(props: PreviewModalProps) {
     const cli = props.client();
     const seq = ++loadSeq;
     let cancelled = false;
+    videoFallbackTried = false;
 
     queueMicrotask(() => {
       if (cancelled || seq !== loadSeq) return;
@@ -146,6 +160,12 @@ export function PreviewModal(props: PreviewModalProps) {
         textContent.set("");
         originalText.set("");
         loading.set(false);
+        videoPlaying.set(true);
+        videoTime.set(0);
+        videoDuration.set(0);
+        videoScrubbing.set(false);
+        videoFallbackUrl.set(null);
+        videoFallbackLoading.set(false);
       });
 
       if (!t) return;
@@ -325,6 +345,62 @@ export function PreviewModal(props: PreviewModalProps) {
     audioTime.set(targetSec);
   };
 
+  const toggleVideo = () => {
+    if (!videoPlaying() && videoDuration() > 0 && videoTime() >= videoDuration() - 0.2) {
+      videoTime.set(0);
+    }
+    videoPlaying.update((p) => !p);
+  };
+
+  // Some encoders write non-zero `ctts` flags that Android's MPEG4 extractor rejects. Once per
+  // target, fetch a cached local copy with `ctts` flags normalized and play it via `file://`.
+  const handleVideoError = (target: PreviewTarget, message: string) => {
+    const cli = props.client();
+    if (target.localDownload || videoFallbackTried || videoFallbackUrl() || !cli) {
+      mediaError.set(message);
+      return;
+    }
+    videoFallbackTried = true;
+    const seq = loadSeq;
+    const path = target.item.path
+      ? target.item.path
+      : joinPath(target.dirPath, target.item.name);
+    batch(() => {
+      videoFallbackLoading.set(true);
+      videoTime.set(0);
+      videoDuration.set(0);
+      videoScrubbing.set(false);
+    });
+    void LocalFiles.preparePlayableMedia({
+      url: cli.downloadRequestUrl(target.source, [path]),
+      authToken: cli.token || null,
+      cacheKey: `${target.source}:${path}`,
+      fileName: target.item.name,
+    })
+      .then((res) => {
+        if (seq !== loadSeq) return;
+        if (res.ok && res.fileUrl) {
+          batch(() => {
+            videoFallbackUrl.set(res.fileUrl ?? null);
+            videoFallbackLoading.set(false);
+            videoPlaying.set(true);
+          });
+        } else {
+          batch(() => {
+            videoFallbackLoading.set(false);
+            mediaError.set(message);
+          });
+        }
+      })
+      .catch(() => {
+        if (seq !== loadSeq) return;
+        batch(() => {
+          videoFallbackLoading.set(false);
+          mediaError.set(message);
+        });
+      });
+  };
+
   const stepImage = (delta: number) => {
     const imgs = imageSiblings();
     const idx = currentImageIdx();
@@ -498,25 +574,89 @@ export function PreviewModal(props: PreviewModalProps) {
 
                 {/* VIDEO PLAYER */}
                 <If when={cat() === "video"}>
-                  <View class="flex-1 bg-media-surface items-center justify-center">
-                    <If when={Boolean(videoSrc(target())) && !mediaError()}>
-                      <Video
-                        src={videoSrc(target())!}
-                        controls={true}
-                        class="w-full flex-1"
-                        onError={(e) => mediaError.set(e.message || "视频播放失败。")}
-                      />
-                    </If>
-                    <If when={Boolean(mediaError())}>
-                      <View class="p-6 items-center gap-3">
-                        <Text class="text-sm text-destructive">{mediaError() ?? ""}</Text>
-                        <Button
-                          variant="primary"
-                          size="md"
-                          leadingIcon={localInfo() ? "externalLink" : "download"}
-                          label={localInfo() ? "用其他应用播放" : "下载到应用内"}
-                          onPress={handleDownloadOrOpenExternal}
+                  <View class="flex-1 bg-media-surface">
+                    <View class="flex-1 min-h-0 items-center justify-center">
+                      <If when={!videoFallbackLoading() && Boolean(videoFallbackUrl() || videoSrc(target())) && !mediaError()}>
+                        <Video
+                          ref={(v) => {
+                            videoRef = v;
+                          }}
+                          src={(videoFallbackUrl() || videoSrc(target()))!}
+                          controls={false}
+                          paused={!videoPlaying()}
+                          progressUpdateInterval={250}
+                          class="w-full flex-1"
+                          onLoad={(e) => {
+                            if (Number.isFinite(e.duration) && e.duration > 0) {
+                              videoDuration.set(e.duration);
+                            }
+                          }}
+                          onProgress={(e) => {
+                            if (!videoScrubbing()) videoTime.set(e.currentTime);
+                            if (Number.isFinite(e.duration) && e.duration > 0) {
+                              videoDuration.set(e.duration);
+                            }
+                          }}
+                          onEnd={() => videoPlaying.set(false)}
+                          onError={(e) =>
+                            handleVideoError(target(), e.message || "视频播放失败。")
+                          }
                         />
+                      </If>
+                      <If when={videoFallbackLoading() && !mediaError()}>
+                        <Text testID="video-fallback-loading" class="text-sm text-media-muted">
+                          正在加载兼容视频…
+                        </Text>
+                      </If>
+                      <If when={Boolean(mediaError())}>
+                        <View class="p-6 items-center gap-3">
+                          <Text class="text-sm text-destructive">{mediaError() ?? ""}</Text>
+                          <Button
+                            variant="primary"
+                            size="md"
+                            leadingIcon={localInfo() ? "externalLink" : "download"}
+                            label={localInfo() ? "用其他应用播放" : "下载到应用内"}
+                            onPress={handleDownloadOrOpenExternal}
+                          />
+                        </View>
+                      </If>
+                    </View>
+
+                    <If when={Boolean(videoSrc(target())) && !mediaError()}>
+                      <View class="w-full flex-row items-center gap-3 border-t border-media-border bg-media-surface px-4 py-2.5">
+                        <IconButton
+                          testID="video-play-toggle-btn"
+                          icon={videoPlaying() ? "pause" : "play"}
+                          variant="media"
+                          size="md"
+                          accessibilityLabel={videoPlaying() ? "暂停视频" : "播放视频"}
+                          onPress={toggleVideo}
+                        />
+                        <Text class="text-xs text-media-muted tabular-nums">
+                          {formatDuration(videoTime())}
+                        </Text>
+                        <Slider
+                          testID="video-seek-slider"
+                          class="flex-1"
+                          value={videoTime()}
+                          min={0}
+                          max={videoDuration() > 0 ? videoDuration() : 1}
+                          step={0}
+                          disabled={videoDuration() <= 0}
+                          accessibilityLabel="视频播放进度"
+                          onChange={(e) => {
+                            videoScrubbing.set(true);
+                            videoTime.set(e.value);
+                          }}
+                          onChangeEnd={(e) => {
+                            videoScrubbing.set(false);
+                            videoTime.set(e.value);
+                            videoRef?.seek(e.value);
+                          }}
+                        />
+                        <Text class="text-xs text-media-muted tabular-nums">
+                          {formatDuration(videoDuration())}
+                        </Text>
                       </View>
                     </If>
                   </View>

@@ -5,6 +5,7 @@ import { DialogHeader, ModalDialog } from "./Dialog";
 import { Field, TextInput } from "./Input";
 import { MOTION } from "./motion";
 import { SegmentedTabs, type TabOption } from "./SegmentedTabs";
+import { Slider } from "./Slider";
 import { Badge, Banner, Card, CategoryThumbnail, EmptyState, SectionHeading } from "./Surface";
 import { Switch } from "./Switch";
 import { showToast } from "./Toast";
@@ -31,6 +32,7 @@ export function UiGalleryModal(props: UiGalleryModalProps) {
   const switchOn = signal(true);
   const checkState = signal<"off" | "mixed" | "on">("mixed");
   const activeTab = signal<"a" | "b" | "c">("a");
+  const sliderValue = signal(35);
 
   return (
     <ModalDialog
@@ -111,6 +113,13 @@ export function UiGalleryModal(props: UiGalleryModalProps) {
               value={activeTab()}
               onChange={(e) => activeTab.set(e.value)}
             />
+            <Field label="进度滑块">
+              <Slider
+                value={sliderValue()}
+                accessibilityLabel="示例进度滑块"
+                onChange={(e) => sliderValue.set(e.value)}
+              />
+            </Field>
           </Card>
         </View>
 

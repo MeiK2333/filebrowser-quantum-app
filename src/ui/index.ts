@@ -39,6 +39,7 @@ export {
   type BottomSheetProps,
   type SheetActionItemProps,
 } from "./Sheet";
+export { Slider, type SliderProps } from "./Slider";
 export {
   Badge,
   Banner,

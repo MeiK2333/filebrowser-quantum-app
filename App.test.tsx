@@ -248,6 +248,59 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     expect(app.texts("id:login-error")[0]).toContain("登录失败");
   });
 
+  test("video preview uses in-modal controls and closes with a single back press", async () => {
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: {
+            name: "ROMS",
+            path: "/",
+            source: "ROMS",
+            type: "directory",
+            size: 4096,
+            folders: [],
+            files: [
+              {
+                name: "clip.mp4",
+                path: "/clip.mp4",
+                size: 12345,
+                type: "video/mp4",
+                modified: "2026-12-25T04:09:16+08:00",
+              },
+            ],
+          },
+        },
+      },
+    });
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("text:clip.mp4");
+    await app.press("text:clip.mp4");
+    await app.waitFor("id:video-seek-slider");
+    await app.waitFor("id:video-play-toggle-btn");
+    expect(app.shows("role:button[暂停视频]")).toBe(true);
+
+    await app.press("id:video-play-toggle-btn");
+    await app.waitFor("role:button[播放视频]");
+
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:video-seek-slider"));
+    expect(app.shows("id:preview-modal")).toBe(false);
+  });
+
   test("renders bottom sheets with popup styling and opaque card background", async () => {
     const app = await open("./App.tsx", {
       platform: "android",
