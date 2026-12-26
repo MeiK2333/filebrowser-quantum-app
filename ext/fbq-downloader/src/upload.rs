@@ -6,13 +6,68 @@
 //! and `fs/promises` sandbox root mismatches.
 
 use std::{
+    collections::HashMap,
     fs::{self, File},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Poll, Waker},
     thread,
     time::Duration,
 };
+
+fn upload_progress_registry() -> &'static Mutex<HashMap<String, Arc<AtomicU64>>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<AtomicU64>>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Returns bytes read from disk for an active native upload, or `None` once it finishes.
+pub fn upload_progress_bytes(progress_id: &str) -> Option<u64> {
+    let registry = upload_progress_registry().lock().unwrap();
+    registry.get(progress_id).map(|c| c.load(Ordering::Relaxed))
+}
+
+struct ProgressRegistration(Option<String>);
+
+impl ProgressRegistration {
+    fn register(progress_id: Option<&str>, counter: Arc<AtomicU64>) -> Self {
+        match progress_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => {
+                upload_progress_registry()
+                    .lock()
+                    .unwrap()
+                    .insert(id.to_owned(), counter);
+                Self(Some(id.to_owned()))
+            }
+            None => Self(None),
+        }
+    }
+}
+
+impl Drop for ProgressRegistration {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            upload_progress_registry().lock().unwrap().remove(&id);
+        }
+    }
+}
+
+struct CountingReader {
+    inner: File,
+    counter: Arc<AtomicU64>,
+}
+
+impl std::io::Read for CountingReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.counter.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        Ok(n)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct LocalStatData {
@@ -27,6 +82,7 @@ pub struct LocalUploadRequest {
     pub url: String,
     pub auth_token: Option<String>,
     pub content_type: String,
+    pub progress_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -103,7 +159,9 @@ pub fn upload_local_file_sync(req: LocalUploadRequest) -> LocalUploadOutcome {
         builder = builder.header("Authorization", &format!("Bearer {tok}"));
     }
 
-    let body = ureq::SendBody::from_owned_reader(file);
+    let counter = Arc::new(AtomicU64::new(0));
+    let _progress_guard = ProgressRegistration::register(req.progress_id.as_deref(), counter.clone());
+    let body = ureq::SendBody::from_owned_reader(CountingReader { inner: file, counter });
     match builder.send(body) {
         Ok(mut resp) => {
             let status = resp.status().as_u16();
@@ -234,9 +292,11 @@ mod tests {
             url: format!("http://{addr}/api/resources?source=ROMS&path=%2Fsample.jpg&override=true"),
             auth_token: Some("test-token".to_owned()),
             content_type: "image/jpeg".to_owned(),
+            progress_id: Some("test-upload-progress".to_owned()),
         });
         assert!(outcome.ok, "{outcome:?}");
         assert_eq!(outcome.status, 200);
+        assert!(upload_progress_bytes("test-upload-progress").is_none());
 
         let received = server.join().unwrap();
         let header_end = received

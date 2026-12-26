@@ -1,19 +1,12 @@
-import { computed, List, Scroll, signal, Text, View } from "nsh";
-import {
-  clearFinishedUploads,
-  removeUploadTask,
-  uploadTasks,
-  type UploadTask,
-} from "../uploads";
+import { computed, List, signal, Text, View } from "nsh";
+import { removeUploadTask, uploadTasks, type UploadTask } from "../uploads";
 import {
   Badge,
   BottomSheet,
-  Button,
   Card,
   CategoryThumbnail,
   EmptyState,
   IconButton,
-  MOTION,
   SegmentedTabs,
   SheetActionItem,
   type BadgeTone,
@@ -71,10 +64,6 @@ export function UploadsView(props: UploadsViewProps) {
     return all;
   });
 
-  const hasFinished = computed(() =>
-    uploadTasks().some((t) => t.status === "completed" || t.status === "failed"),
-  );
-
   return (
     <View testID="uploads-view" class="flex-1 bg-background min-h-0">
       {/* Filter Tabs */}
@@ -104,28 +93,6 @@ export function UploadsView(props: UploadsViewProps) {
         />
       </View>
 
-      {/* Quick Action Bar */}
-      <If when={hasFinished()}>
-        <Scroll
-          horizontal
-          fadingEdgeLength={MOTION.scrollFadingEdge}
-          class="border-b border-border bg-muted/30"
-          contentClass="flex-row items-center gap-2 px-3.5 py-2"
-        >
-          <Button
-            testID="uploads-clear-finished-btn"
-            variant="outline"
-            size="sm"
-            leadingIcon="trash"
-            label="清空记录"
-            onPress={() => {
-              const count = clearFinishedUploads();
-              if (count > 0) props.onToast(`已清空 ${count} 条上传记录`);
-            }}
-          />
-        </Scroll>
-      </If>
-
       {/* Task List */}
       <List
         testID="uploads-list"
@@ -150,10 +117,20 @@ export function UploadsView(props: UploadsViewProps) {
               isDir: false,
             });
           const metaLine = () => {
+            if (task().status === "uploading") {
+              const uploaded = Math.max(0, task().uploadedBytes ?? 0);
+              return `${formatBytes(uploaded)} / ${formatBytes(task().size)} · ${progressPct()}%`;
+            }
             const sizeStr = formatBytes(task().size);
             const timeSource = task().completedAt ?? task().createdAt;
             const timeStr = formatDate(new Date(timeSource).toISOString());
             return `${sizeStr} · ${timeStr}`;
+          };
+          const progressPct = () => {
+            const size = task().size;
+            if (size <= 0) return 0;
+            const uploaded = Math.max(0, task().uploadedBytes ?? 0);
+            return Math.min(100, Math.round((uploaded / size) * 100));
           };
 
           return (
@@ -173,33 +150,40 @@ export function UploadsView(props: UploadsViewProps) {
                     {metaLine()}
                   </Text>
                 </View>
+
+                <If when={task().status === "failed" && task().retryable}>
+                  <IconButton
+                    testID={`ul-retry-${task().fileName}`}
+                    icon="rotateCw"
+                    variant="ghost"
+                    size="sm"
+                    accessibilityLabel={`重试 ${task().fileName}`}
+                    onPress={() => props.onRetryTask(task().id)}
+                  />
+                </If>
+                <If when={task().status === "completed" || task().status === "failed"}>
+                  <IconButton
+                    testID={`ul-remove-${task().fileName}`}
+                    icon="trash"
+                    variant="ghost"
+                    size="sm"
+                    accessibilityLabel={`移除记录 ${task().fileName}`}
+                    onPress={() => removeUploadTask(task().id)}
+                  />
+                </If>
               </View>
+
+              <If when={task().status === "uploading"}>
+                <View class="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                  <View
+                    class="h-full rounded-full bg-primary"
+                    style={{ width: `${progressPct()}%` }}
+                  />
+                </View>
+              </If>
 
               <If when={task().status === "failed" && Boolean(task().error)}>
                 <Text class="text-xs text-destructive">{task().error ?? ""}</Text>
-              </If>
-
-              <If when={task().status === "completed" || task().status === "failed"}>
-                <View class="flex-row items-center justify-end gap-2">
-                  <If when={task().status === "failed" && task().retryable}>
-                    <Button
-                      testID={`ul-retry-${task().fileName}`}
-                      variant="primary"
-                      size="sm"
-                      leadingIcon="rotateCw"
-                      label="重试"
-                      onPress={() => props.onRetryTask(task().id)}
-                    />
-                  </If>
-                  <Button
-                    testID={`ul-remove-${task().fileName}`}
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon="trash"
-                    label="移除记录"
-                    onPress={() => removeUploadTask(task().id)}
-                  />
-                </View>
               </If>
             </Card>
           );

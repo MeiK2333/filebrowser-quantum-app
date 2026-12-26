@@ -15,6 +15,7 @@ export interface UploadTask {
   remotePath: string;
   serverName: string;
   status: UploadTaskStatus;
+  uploadedBytes?: number;
   error?: string;
   createdAt: number;
   completedAt?: number;
@@ -28,6 +29,7 @@ type RetrySource =
 const _uploadTasks = signal<UploadTask[]>([]);
 const _retrySources = new Map<string, RetrySource>();
 let nextUploadSeq = 1;
+const UPLOAD_PROGRESS_POLL_MS = 250;
 
 /** Reactive list of all in-session upload tasks (newest first). */
 export const uploadTasks = () => _uploadTasks();
@@ -46,6 +48,21 @@ function updateTask(id: string, patch: Partial<UploadTask>): void {
   _uploadTasks.update((list) =>
     list.map((t) => (t.id === id ? { ...t, ...patch } : t)),
   );
+}
+
+/** Polls native local-file upload byte counters until the returned stop function is called. */
+function startLocalUploadProgressPolling(id: string, size: number): () => void {
+  const timer = setInterval(() => {
+    try {
+      const bytes = LocalFiles.uploadProgress(id);
+      if (bytes >= 0) {
+        updateTask(id, { uploadedBytes: size > 0 ? Math.min(bytes, size) : bytes });
+      }
+    } catch {
+      // Ignore transient native module errors while polling progress
+    }
+  }, UPLOAD_PROGRESS_POLL_MS);
+  return () => clearInterval(timer);
 }
 
 /**
@@ -91,16 +108,21 @@ export async function runPickerUploads(params: {
 
   for (let i = 0; i < created.length; i++) {
     const { task, file } = created[i];
-    updateTask(task.id, { status: "uploading", error: undefined });
+    updateTask(task.id, { status: "uploading", uploadedBytes: 0, error: undefined });
     try {
       await client.uploadFile(task.source, task.remotePath, file, {
         override: true,
         contentType: task.mimeType,
+        onUploadProgress: (loaded) =>
+          updateTask(task.id, {
+            uploadedBytes: task.size > 0 ? Math.min(loaded, task.size) : loaded,
+          }),
       });
       okCount += 1;
       _retrySources.delete(task.id);
       updateTask(task.id, {
         status: "completed",
+        uploadedBytes: task.size,
         completedAt: Date.now(),
         retryable: false,
       });
@@ -197,20 +219,28 @@ export async function runSharedFileUploads(params: {
   for (let i = 0; i < created.length; i++) {
     const { task, entry } = created[i];
     onFileProgress?.(i, created.length, entry.name);
-    updateTask(task.id, { status: "uploading", error: undefined });
+    updateTask(task.id, { status: "uploading", uploadedBytes: 0, error: undefined });
     try {
       const url = client.uploadUrl(task.source, task.remotePath, overwrite);
-      const res = await LocalFiles.uploadFile({
-        localPath: entry.path,
-        url,
-        authToken: client.token || undefined,
-        contentType: task.mimeType,
-      });
+      const stopProgress = startLocalUploadProgressPolling(task.id, task.size);
+      let res: Awaited<ReturnType<typeof LocalFiles.uploadFile>>;
+      try {
+        res = await LocalFiles.uploadFile({
+          localPath: entry.path,
+          url,
+          authToken: client.token || undefined,
+          contentType: task.mimeType,
+          progressId: task.id,
+        });
+      } finally {
+        stopProgress();
+      }
       if (res.ok) {
         okCount += 1;
         _retrySources.delete(task.id);
         updateTask(task.id, {
           status: "completed",
+          uploadedBytes: task.size,
           completedAt: Date.now(),
           retryable: false,
         });
@@ -252,21 +282,32 @@ export async function retryUploadTask(params: {
     return;
   }
 
-  updateTask(id, { status: "uploading", error: undefined });
+  updateTask(id, { status: "uploading", uploadedBytes: 0, error: undefined });
   try {
     if (src.kind === "picker") {
       await client.uploadFile(task.source, task.remotePath, src.file, {
         override: true,
         contentType: task.mimeType,
+        onUploadProgress: (loaded) =>
+          updateTask(id, {
+            uploadedBytes: task.size > 0 ? Math.min(loaded, task.size) : loaded,
+          }),
       });
     } else {
       const url = client.uploadUrl(task.source, task.remotePath, src.overwrite);
-      const res = await LocalFiles.uploadFile({
-        localPath: src.localPath,
-        url,
-        authToken: client.token || undefined,
-        contentType: task.mimeType,
-      });
+      const stopProgress = startLocalUploadProgressPolling(id, task.size);
+      let res: Awaited<ReturnType<typeof LocalFiles.uploadFile>>;
+      try {
+        res = await LocalFiles.uploadFile({
+          localPath: src.localPath,
+          url,
+          authToken: client.token || undefined,
+          contentType: task.mimeType,
+          progressId: id,
+        });
+      } finally {
+        stopProgress();
+      }
       if (!res.ok) {
         if (res.status === 401) {
           throw new ApiError(401, "登录会话已过期");
@@ -277,6 +318,7 @@ export async function retryUploadTask(params: {
     _retrySources.delete(id);
     updateTask(id, {
       status: "completed",
+      uploadedBytes: task.size,
       completedAt: Date.now(),
       retryable: false,
     });
@@ -300,22 +342,4 @@ export async function retryUploadTask(params: {
 export function removeUploadTask(id: string): void {
   _retrySources.delete(id);
   _uploadTasks.update((list) => list.filter((t) => t.id !== id));
-}
-
-/** Clears completed and failed upload task records, keeping active tasks intact. */
-export function clearFinishedUploads(): number {
-  let removed = 0;
-  _uploadTasks.update((list) => {
-    const kept: UploadTask[] = [];
-    for (const item of list) {
-      if (item.status === "completed" || item.status === "failed") {
-        _retrySources.delete(item.id);
-        removed += 1;
-      } else {
-        kept.push(item);
-      }
-    }
-    return kept;
-  });
-  return removed;
 }

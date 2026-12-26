@@ -10,7 +10,9 @@ use nsh_core::prelude::*;
 
 use crate::engine::{EnqueueParams, StorageStatsData, TaskSnapshot, global_engine};
 use crate::preview::{PreviewMediaRequest, prepare_playable_media_async};
-use crate::upload::{LocalUploadRequest, stat_local_file, upload_local_file_async};
+use crate::upload::{
+    LocalUploadRequest, stat_local_file, upload_local_file_async, upload_progress_bytes,
+};
 
 /// What the nshm exports to TSX, imported from `fbq-downloader`.
 #[native_module("fbq-downloader")]
@@ -316,6 +318,8 @@ pub struct UploadLocalFileOptions {
     pub auth_token: Option<String>,
     /// Optional MIME type for the `Content-Type` header.
     pub content_type: Option<String>,
+    /// Optional task key for querying live byte progress via `upload_progress`.
+    pub progress_id: Option<String>,
 }
 
 /// Result of a native streaming local-file upload.
@@ -383,6 +387,7 @@ impl LocalFiles {
             content_type: options
                 .content_type
                 .unwrap_or_else(|| "application/octet-stream".to_owned()),
+            progress_id: options.progress_id,
         };
         Later::new(async move {
             let outcome = upload_local_file_async(req).await;
@@ -392,6 +397,13 @@ impl LocalFiles {
                 message: outcome.message,
             })
         })
+    }
+
+    /// Returns bytes sent so far for an active native upload, or -1 when not running.
+    pub fn upload_progress(progress_id: String) -> f64 {
+        upload_progress_bytes(&progress_id)
+            .map(|b| b as f64)
+            .unwrap_or(-1.0)
     }
 
     /// Downloads a remote video into the app cache off the UI thread and zeroes non-compliant

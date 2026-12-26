@@ -197,7 +197,11 @@ export class FileBrowserClient {
     source: string,
     path: string,
     body: BodyInit,
-    options?: { override?: boolean; contentType?: string },
+    options?: {
+      override?: boolean;
+      contentType?: string;
+      onUploadProgress?: (loaded: number, total: number) => void;
+    },
   ): Promise<void> {
     const params = new URLSearchParams({
       source,
@@ -207,6 +211,44 @@ export class FileBrowserClient {
     const extra: Record<string, string> = {};
     if (options?.contentType) {
       extra["Content-Type"] = options.contentType;
+    }
+    const onUploadProgress = options?.onUploadProgress;
+    if (onUploadProgress && body instanceof Blob && body.size > 0) {
+      const total = body.size;
+      const reader = body.stream().getReader();
+      let loaded = 0;
+      let lastEmit = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const result = await reader.read();
+            if (result.done) {
+              onUploadProgress(total, total);
+              controller.close();
+              return;
+            }
+            loaded += result.value.byteLength;
+            const now = Date.now();
+            if (loaded >= total || now - lastEmit >= 100) {
+              lastEmit = now;
+              onUploadProgress(Math.min(loaded, total), total);
+            }
+            controller.enqueue(result.value);
+          } catch (err) {
+            controller.error(err);
+          }
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+      await this.request(`/api/resources?${params.toString()}`, {
+        method: "POST",
+        headers: this.authHeaders(extra),
+        body: stream,
+        duplex: "half",
+      });
+      return;
     }
     await this.request(`/api/resources?${params.toString()}`, {
       method: "POST",
