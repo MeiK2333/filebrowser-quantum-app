@@ -79,11 +79,17 @@ jobs:
           rustc --version
           java -version
 
+      - name: Run convention linter and its self-tests
+        run: |
+          node scripts/lint-repo.mjs
+          node --test scripts/lint-repo.test.mjs
+
       - name: Type check
         run: nsh check
 
-      - name: Run pure function tests
-        run: nsh test src/utils.test.ts
+      # Explicit file list only: never run bare `nsh test` (it would execute Live Integration).
+      - name: Run pure unit tests
+        run: nsh test src/utils.test.ts src/api.test.ts src/storage.test.ts src/ui/AlertDialog.test.ts src/ui/motion.test.ts
 
       # Never run bare `nsh test` here: it would execute Live Integration against 192.168.3.10:8080.
       - name: Run Mocked end-to-end tests (no live server)

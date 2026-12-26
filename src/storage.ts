@@ -56,12 +56,26 @@ export async function saveSession(session: SavedSession | null): Promise<void> {
   await Storage.setItem(KEY_SESSION, JSON.stringify(session));
 }
 
+/**
+ * Merges stored preference JSON over defaults, ignoring corrupt or non-record JSON values
+ * (arrays, strings, numbers, null) so legacy shapes never overwrite keys with garbage.
+ */
+export function mergePreferences(raw: string | null | undefined): AppPreferences {
+  if (!raw) return { ...DEFAULT_PREFERENCES };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { ...DEFAULT_PREFERENCES, ...(parsed as Partial<AppPreferences>) };
+    }
+  } catch {
+    // Corrupt JSON falls back to defaults.
+  }
+  return { ...DEFAULT_PREFERENCES };
+}
+
 export async function loadPreferences(): Promise<AppPreferences> {
   try {
-    const raw = await Storage.getItem(KEY_PREFS);
-    if (!raw) return { ...DEFAULT_PREFERENCES };
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_PREFERENCES, ...(parsed || {}) };
+    return mergePreferences(await Storage.getItem(KEY_PREFS));
   } catch {
     return { ...DEFAULT_PREFERENCES };
   }
