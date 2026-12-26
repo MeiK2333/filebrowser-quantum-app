@@ -231,6 +231,70 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.waitFor("id:login-error");
     expect(app.texts("id:login-error")[0]).toContain("登录失败");
   });
+
+  test("renders bottom sheets with popup styling and opaque card background", async () => {
+    const app = await open("./App.tsx", {
+      platform: "android",
+      colorScheme: "dark",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: {
+            name: "ROMS",
+            path: "/",
+            source: "ROMS",
+            type: "directory",
+            size: 4096,
+            folders: [
+              { name: "IMGS", size: 4096, type: "directory", modified: "2026-12-25T04:09:16+08:00" },
+            ],
+            files: [],
+          },
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("text:IMGS");
+
+    // Host Sheet placeholders should not receive panel styling
+    expect(app.viewStyle("id:item-action-sheet")?.backgroundColor ?? null).toBeNull();
+    expect(app.viewStyle("id:settings-sheet")?.backgroundColor ?? null).toBeNull();
+    expect(app.viewStyle("id:create-menu-sheet")?.backgroundColor ?? null).toBeNull();
+
+    // 1. Item action sheet: popupClass applies px-4 padding (x >= 16)
+    await app.press("id:item-more-IMGS");
+    await app.waitFor("id:sheet-rename-btn");
+    expect(app.layout("id:sheet-rename-btn")!.x).toBeGreaterThanOrEqual(16);
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:sheet-rename-btn"));
+
+    // 2. Create menu sheet
+    await app.press("id:quick-more-create-btn");
+    await app.waitFor("id:create-newfile-btn");
+    expect(app.layout("id:create-newfile-btn")!.x).toBeGreaterThanOrEqual(16);
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:create-newfile-btn"));
+
+    // 3. Settings sheet
+    await app.press("id:open-settings-btn");
+    await app.waitFor("id:logout-btn");
+    expect(app.layout("id:logout-btn")!.x).toBeGreaterThanOrEqual(16);
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:logout-btn"));
+  });
 });
 
 describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {

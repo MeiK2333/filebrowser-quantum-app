@@ -1178,9 +1178,12 @@ export function BrowserScreen(props: BrowserScreenProps) {
         side="bottom"
         closeOnSwipe={true}
         grabber={true}
+        grabberClass="items-center py-2"
+        grabberContent={<View class="h-1 w-10 rounded-full bg-muted-foreground/35" />}
         backdropClass="bg-black/45"
-        class="rounded-t-3xl border-t border-border bg-card px-4 pt-2 pb-[env(safe-area-inset-bottom)]"
+        popupClass="rounded-t-3xl border-t border-border bg-card px-4 pt-1 pb-[env(safe-area-inset-bottom)] overflow-hidden"
         onOpenChange={(e) => createMenuOpen.set(e.open)}
+        testID="create-menu-sheet"
       >
         <View class="pb-4 pt-2 gap-1.5">
           <Text class="px-2 pb-2 text-sm font-semibold text-muted-foreground">新建与上传</Text>
@@ -1224,8 +1227,10 @@ export function BrowserScreen(props: BrowserScreenProps) {
         side="bottom"
         closeOnSwipe={true}
         grabber={true}
+        grabberClass="items-center py-2"
+        grabberContent={<View class="h-1 w-10 rounded-full bg-muted-foreground/35" />}
         backdropClass="bg-black/45"
-        class="rounded-t-3xl border-t border-border bg-card px-4 pt-2 pb-[env(safe-area-inset-bottom)]"
+        popupClass="rounded-t-3xl border-t border-border bg-card px-4 pt-1 pb-[env(safe-area-inset-bottom)] overflow-hidden"
         onOpenChange={(e) => {
           if (!e.open) actionItem.set(null);
         }}
@@ -1382,8 +1387,10 @@ export function BrowserScreen(props: BrowserScreenProps) {
         side="bottom"
         closeOnSwipe={true}
         grabber={true}
+        grabberClass="items-center py-2"
+        grabberContent={<View class="h-1 w-10 rounded-full bg-muted-foreground/35" />}
         backdropClass="bg-black/45"
-        class="rounded-t-3xl border-t border-border bg-card px-4 pt-2 pb-[env(safe-area-inset-bottom)]"
+        popupClass="rounded-t-3xl border-t border-border bg-card px-4 pt-1 pb-[env(safe-area-inset-bottom)] overflow-hidden"
         onOpenChange={(e) => settingsOpen.set(e.open)}
         testID="settings-sheet"
       >
