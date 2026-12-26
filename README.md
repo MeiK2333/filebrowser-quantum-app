@@ -104,7 +104,7 @@ nsh check
 # 在已连接的 Android 设备或模拟器上运行（带热重载）
 nsh run --target android
 
-# 打包 Android APK
+# 打包 release 模式 Android APK（默认用 debug 密钥签名，正式签名需 --keystore / --key-alias）
 nsh package --target android
 ```
 
@@ -139,9 +139,78 @@ nsh test
 cargo test --manifest-path ext/fbq-downloader/Cargo.toml
 ```
 
+## 版本发布（打 tag 自动打 Release）
+
+仓库配置了 GitHub Actions 工作流 [`.github/workflows/release.yml`](./.github/workflows/release.yml)：**推送 `v*` 格式的 tag 会自动构建 Android release 模式 APK 并发布到 GitHub Releases**。
+
+### 触发规则与构建行为
+
+- **正式版 tag**：如 `v1.0.0`、`v1.2.3`，发布后作为 GitHub 的 Latest Release。
+- **预发布 tag**：版本段带 `-` 后缀（如 `v1.0.0-rc.1`、`v1.1.0-beta.1`）会自动标记为 **Pre-release**，不置为 Latest。
+- **版本号来源**：APK 的 `versionName` 取 tag 去掉开头 `v` 后的部分（如 `v1.0.1` → `1.0.1`），`versionCode` 取工作流的 `github.run_number`（单调递增）；均通过 `nsh package --app-version / --build` 命令行覆盖，**不会改动仓库中 `nsh.json` 的 `version` 或 `build`**。
+- **执行环境**：`ubuntu-24.04`，NSH CLI 固定为 `v0.11.1`（与 `ext/fbq-downloader` 的 `nsh-core = "0.11.1"` 严格对齐，预装 `android` 运行时组件）、JDK 17、Android SDK `platforms;android-36` + `build-tools;35.0.1`、NDK `29.0.14206865`（与本机构建验证一致）、Rust target `aarch64-linux-android` 与 `armv7-linux-androideabi`（对应默认 ABI `arm64-v8a` 与 `armeabi-v7a`）。
+- **发布前质量门禁**（任何一步失败都不会发布 Release）：
+  1. `nsh check` 类型检查；
+  2. `nsh test src/utils.test.ts` 纯函数测试；
+  3. `nsh test App.test.tsx --filter "Mocked"`（只跑 Mocked 套件，**绝不运行 Live Integration**，不访问真实服务器）。
+- **Release 资产**：
+  - `FileBrowserQuantum-<version>.apk`（如 `FileBrowserQuantum-1.0.0.apk`，release 模式压缩原生库，支持 `arm64-v8a` 与 `armeabi-v7a`，最低 Android 8 / API 26）。
+  - `SHA256SUMS.txt`（APK 的 SHA-256 校验文件）。
+  - 发布说明包含安装说明、签名提示与 GitHub 自动生成的提交变更日志。
+  - 重跑同一 tag 的工作流任务是**幂等**的：若 Release 已存在会更新说明、覆盖同名资产并把草稿发布出去，不会因重复创建报错。
+
+### 正式签名 Secrets（推荐配置）
+
+APK 签名支持可选的仓库 Secrets（配置入口：GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret**）：
+
+| Secret 名称 | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | release keystore（`.jks` 或 `.keystore`）文件的 Base64 编码文本 |
+| `ANDROID_KEY_ALIAS` | keystore 中的密钥别名（`--key-alias`） |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码（工作流通过环境变量 `NSH_KEYSTORE_PASSWORD` 传给打包器，不写进命令行参数） |
+
+三个 Secret **要么全部配置，要么全部留空**（只配一部分会让工作流直接报错中止，避免误发错签名的包）。密码通过环境变量传递，不在日志里打印。
+
+**生成 keystore 与 Base64 示例**（在本机执行一次，妥善保存原文件与密码，不要提交进仓库）：
+
+```bash
+keytool -genkeypair -v -keystore release.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+```
+
+```powershell
+# Windows PowerShell：输出纯单行 Base64，复制到 ANDROID_KEYSTORE_BASE64
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path ".\release.jks")))
+```
+
+```bash
+# Linux：去掉换行输出单行 Base64
+base64 -w0 release.jks
+```
+
+> 个人自用、希望各版本签名固定可覆盖升级时，也可以把本机已有的 `~/.android/debug.keystore` 转成 Base64 填入上述 Secrets（默认别名 `androiddebugkey`，默认密码 `android`，以实际创建时的设置为准）。仓库 `.gitignore` 已忽略 `*.jks` 和 `*.keystore` 以防误提交密钥文件；正式对外分发建议使用独立 release keystore。
+
+**未配置 Secrets 时的回退行为**：工作流使用 CI 机器自动生成的临时 debug 密钥签名（`nsh package` 本身以 release 模式构建并压缩原生库，APK 可直接安装）。因为 GitHub runner 每次都是全新虚拟机，**不同次构建生成的临时 debug 密钥不同**，已安装旧版后再装新版可能提示签名冲突；遇到这种情况需先在设备上卸载旧版（注意会清除应用本地数据）再安装新版。Release 发布说明中也会自动写明这一点。
+
+### 发布一个版本
+
+确保要发布的代码已提交并推送到 `master`（或目标提交），然后在本地打 tag 并推送 tag 即可触发：
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+查看进度与结果：
+
+```bash
+gh run list --workflow=release.yml
+gh release view v1.0.0
+```
+
 ## 目录结构
 
 ```
+.github/workflows/release.yml    CI：v* tag 触发类型检查、Mocked/纯函数门禁测试、Android release APK 打包与 GitHub Release 发布
 App.tsx                          应用入口：mount(App)，组合初始化 / 登录 / 浏览根视图、Toaster 与全局副作用
 App.test.tsx                     nsh/test 端到端测试（Mocked 套件 + Live Integration 套件）
 assets/                          应用图标（icon.png、icon.svg）

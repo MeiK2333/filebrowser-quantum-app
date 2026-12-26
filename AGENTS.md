@@ -43,6 +43,7 @@ ext/fbq-downloader/     Rust 原生模块（nshm 路径依赖；含已提交的 
   src/                  lib.rs（模块导出）、engine.rs、upload.rs、preview.rs、thumbnail.rs、android.rs
 .nsh/  target/          nsh 与 Cargo 生成物，已被根 .gitignore 的 `.nsh/`、`target/` 忽略
                         （根 .gitignore 的 `target/` 同时忽略 ext/fbq-downloader/target/）
+.github/workflows/      GitHub Actions：release.yml 在推 v* tag 时打包 Android release APK 并发布 Release
 ```
 
 ## 3. 常用命令
@@ -54,7 +55,7 @@ nsh test src/utils.test.ts            # 只跑指定测试文件（纯函数）
 nsh test App.test.tsx --filter "Mocked" # 只跑 mock 端到端套件，避开 Live Integration
 nsh test --filter <子串>              # 按测试名子串筛选（--filter 可重复，任一匹配即运行）
 nsh run --target android              # 在已连接的 Android 设备/模拟器上热重载运行
-nsh package --target android          # 打包 Android APK
+nsh package --target android          # 打包 release 模式 APK 到 .nsh/out/（不传 --keystore 时用 debug 密钥签名）
 cargo test --manifest-path ext/fbq-downloader/Cargo.toml  # 单独跑 Rust 原生模块单元测试
 ```
 
@@ -208,5 +209,10 @@ cargo test --manifest-path ext/fbq-downloader/Cargo.toml  # 单独跑 Rust 原�
 
 ## 9. Git
 
-- 主分支 `master`。提交信息用 Conventional Commits，英文：`feat:` / `fix:` / `refactor:` / `docs:` / `chore:` 加简短描述（参考近期提交风格，如 `feat: share local and remote files to other apps`）。
+- 主分支 `master`。提交信息用 Conventional Commits，英文：`feat:` / `fix:` / `refactor:` / `docs:` / `ci:` / `chore:` 加简短描述（参考近期提交风格，如 `feat: share local and remote files to other apps`）。
 - 推送远端、打包发布、改版本号之前先跟用户确认。
+- **Tag 自动发 Release（`.github/workflows/release.yml`）**：推送 `v*` tag 会触发公开 GitHub Release 发布。因此**打 tag、推 tag、移动或删除远端 tag、重跑 release workflow 都属于对外可见发布操作，必须先获得用户明确授权**。
+  - CI 用 `nsh package --target android --app-version <tag去v> --build <run_number>` 覆盖版本（不改仓库 `nsh.json` 的 `version`/`build`）；tag 版本段含 `-` 自动标为 Pre-release。
+  - CI 门禁测试写死了 `nsh test src/utils.test.ts` 与 `nsh test App.test.tsx --filter "Mocked"`，**严禁在 CI 里改成裸 `nsh test`**（会把 Live Integration 打到 `192.168.3.10:8080` 真实服务器）。
+  - CI 钉死 NSH CLI 为 `v0.11.1`（`native-shell/setup-nsh` 的 `version`），与 `ext/fbq-downloader/Cargo.toml` 的 `nsh-core` 严格一致；将来升级 NSH 时三者（本地 CLI、`nsh-core`、workflow `version`）一起改。
+  - Android 正式签名走 Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEY_ALIAS`、`ANDROID_KEYSTORE_PASSWORD`），未配置时回退临时 debug 密钥；不要往仓库提交任何 `.jks`/`.keystore` 密钥文件或明文密码（根 `.gitignore` 已忽略这两种扩展名）。

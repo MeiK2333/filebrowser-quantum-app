@@ -1,0 +1,228 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # NDK version verified locally with fbq-downloader's Android build.
+  NDK_VERSION: 29.0.14206865
+
+jobs:
+  release-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+
+      # Default package ABIs are arm64-v8a and armeabi-v7a; keep targets aligned with them.
+      - name: Set up Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      # Cache downloaded crates only (not the multi-GB build target directories).
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'nsh.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      # Keep the CLI tag exact so it matches nsh-core = "0.11.1" in ext/fbq-downloader.
+      - name: Set up NSH CLI with Android runtime
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: "v0.11.1"
+          components: android
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK 36 and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under ANDROID_HOME=$ANDROID_HOME"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.1" "platform-tools" "ndk;$NDK_VERSION"
+          test -d "$ANDROID_HOME/platforms/android-36"
+          test -d "$ANDROID_HOME/ndk/$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Verify tool versions
+        run: |
+          nsh --version
+          rustc --version
+          java -version
+
+      - name: Type check
+        run: nsh check
+
+      - name: Run pure function tests
+        run: nsh test src/utils.test.ts
+
+      # Never run bare `nsh test` here: it would execute Live Integration against 192.168.3.10:8080.
+      - name: Run Mocked end-to-end tests (no live server)
+        run: nsh test App.test.tsx --filter "Mocked"
+
+      - name: Prepare Android signing keystore
+        id: keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            test -s "$KEYSTORE_PATH"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          elif [ -z "$KEYSTORE_BASE64" ] && [ -z "$KEY_ALIAS" ] && [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release keystore secrets are not configured; signing with an ephemeral debug key. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD for stable release signing."
+          else
+            echo "::error::Incomplete signing secrets. Set ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS and ANDROID_KEYSTORE_PASSWORD together, or leave all three unset."
+            exit 1
+          fi
+
+      - name: Compute version, build number and prerelease flags
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [[ ! "$TAG" =~ ^v.+$ ]]; then
+            echo "::error::Tag '$TAG' must start with 'v' followed by a version (e.g. v1.0.0)"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          LATEST="true"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+            LATEST="false"
+          fi
+          {
+            echo "version=$VERSION"
+            echo "build=${{ github.run_number }}"
+            echo "prerelease=$PRERELEASE"
+            echo "latest=$LATEST"
+          } >> "$GITHUB_OUTPUT"
+
+      # `nsh package` builds in release mode by default; without --keystore it uses the debug key.
+      - name: Package release-mode Android APK
+        shell: bash
+        env:
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          rm -rf dist-release
+          mkdir -p dist-release
+          ARGS=(
+            --target android
+            --format apk
+            -o dist-release
+            --app-version "${{ steps.meta.outputs.version }}"
+            --build "${{ steps.meta.outputs.build }}"
+          )
+          if [ "${{ steps.keystore.outputs.release }}" = "true" ]; then
+            ARGS+=(--keystore "${{ steps.keystore.outputs.path }}" --key-alias "${{ secrets.ANDROID_KEY_ALIAS }}")
+          fi
+          nsh package "${ARGS[@]}"
+
+      - name: Stage APK and SHA-256 checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find dist-release -maxdepth 1 -type f -name '*.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly 1 APK in dist-release, found ${#APKS[@]}"
+            find dist-release -maxdepth 2 -type f || true
+            exit 1
+          fi
+          mkdir -p release-assets
+          OUT_APK="FileBrowserQuantum-${{ steps.meta.outputs.version }}.apk"
+          cp "${APKS[0]}" "release-assets/$OUT_APK"
+          (cd release-assets && sha256sum "$OUT_APK" > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      # Idempotent publish: re-running jobs for the same tag updates the existing release and clobbers assets.
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VERSION="${{ steps.meta.outputs.version }}"
+          if [ "${{ steps.keystore.outputs.release }}" = "true" ]; then
+            SIGNING_LINE="**签名**：正式 release keystore 签名，可直接覆盖安装同签名历史版本。"
+          else
+            SIGNING_LINE="**签名提示**：未配置 release keystore Secrets，本次使用 CI 临时 debug 密钥签名（release 模式构建，可直接安装）；不同构建之间密钥可能不同，覆盖安装失败时请先在系统中卸载旧版（会清除应用本地数据）再安装。"
+          fi
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## FileBrowser Quantum Android ${TAG}"
+            echo ""
+            echo "- 版本：\`${VERSION}\`（Android versionCode \`${{ steps.meta.outputs.build }}\`）"
+            echo "- 支持架构：\`arm64-v8a\`、\`armeabi-v7a\`；最低系统 Android 8（API 26）。"
+            echo "- 安装方式：下载下方的 \`FileBrowserQuantum-${VERSION}.apk\` 直接安装。"
+            echo "- ${SIGNING_LINE}"
+            echo "- 完整性校验：下载 \`SHA256SUMS.txt\` 并与 APK 放在同一目录，运行 \`sha256sum -c SHA256SUMS.txt\`。"
+          } > "$NOTES_FILE"
+
+          CHANGELOG_BODY="$(gh api "repos/${{ github.repository }}/releases/generate-notes" \
+            -f tag_name="$TAG" \
+            -f target_commitish="${{ github.sha }}" \
+            --jq '.body // ""' || true)"
+          if [ -n "$CHANGELOG_BODY" ]; then
+            printf '\n\n---\n\n## 更新内容\n\n%s\n' "$CHANGELOG_BODY" >> "$NOTES_FILE"
+          fi
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating notes and clobbering assets."
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "FileBrowser Quantum ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --draft=false \
+              --prerelease="${{ steps.meta.outputs.prerelease }}" \
+              --latest="${{ steps.meta.outputs.latest }}"
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --verify-tag \
+              --title "FileBrowser Quantum ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease="${{ steps.meta.outputs.prerelease }}" \
+              --latest="${{ steps.meta.outputs.latest }}"
+          fi
