@@ -1,6 +1,7 @@
 import { batch, computed, signal } from "nsh";
 import {
   Downloader,
+  LocalFiles,
   type DownloadActionResult,
   type DownloadStorageStats,
   type DownloadTask,
@@ -18,6 +19,9 @@ const _storageStats = signal<DownloadStorageStats | null>(null);
 let pollTimer: number | undefined;
 let prevStatusById = new Map<string, string>();
 let hydratedOnce = false;
+
+type TasksListener = () => void;
+const taskListeners = new Set<TasksListener>();
 
 /** Reactive list of all in-app download tasks (newest first). */
 export const downloadTasks = () => _tasks();
@@ -88,6 +92,13 @@ export function refreshDownloads(): DownloadTask[] {
     });
 
     ensurePolling(hasActive);
+    for (const listener of [...taskListeners]) {
+      try {
+        listener();
+      } catch {
+        // Keep polling alive even if a listener throws.
+      }
+    }
     return next;
   } catch {
     stopPolling();
@@ -246,6 +257,211 @@ export function openDownloadedExternally(id: string): DownloadActionResult {
   return Downloader.openFile(id);
 }
 
-export function shareDownloadedFile(id: string): DownloadActionResult {
-  return Downloader.shareFile(id);
+export async function shareDownloadedFile(id: string): Promise<DownloadActionResult> {
+  try {
+    return await Downloader.shareFile(id);
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/** Outcome of sharing remote items as an actual local file. */
+export interface RemoteFileShareResult {
+  ok: boolean;
+  /** True when the caller aborted the wait or the backing download was canceled. */
+  canceled?: boolean;
+  /** Reason shown by the caller when `ok` is false and no toast was already shown. */
+  message?: string;
+  /** Download task that supplied the shared file, when one was used. */
+  taskId?: string;
+}
+
+export interface ShareRemoteFileOptions {
+  /** Stops waiting and suppresses opening the share sheet (the download keeps running). */
+  signal?: AbortSignal;
+  /** Maximum time to wait for download completion in ms (default 15 minutes; 0 disables). */
+  timeoutMs?: number;
+}
+
+const DEFAULT_SHARE_WAIT_TIMEOUT_MS = 15 * 60 * 1000;
+const pendingRemoteShares = new Set<string>();
+
+/** True when the task's completed local file is still present on disk. */
+function localTaskFileReady(task: DownloadTask): boolean {
+  if (task.status !== "completed" || task.fileMissing) return false;
+  try {
+    return LocalFiles.statFile(task.localPath).isFile;
+  } catch {
+    // Fall back to the engine's `fileMissing` flag when native stat is unavailable.
+    return true;
+  }
+}
+
+/**
+ * Shares remote items to other apps as an actual file via the system share sheet.
+ * Reuses a matching completed local download when its size still matches, otherwise
+ * enqueues (or joins) a download and opens the share sheet once it finishes.
+ */
+export function shareRemoteResourceAsFile(
+  params: {
+    client: FileBrowserClient;
+    serverName: string;
+    source: string;
+    currentPath: string;
+    items: ResourceItem[];
+  },
+  options: ShareRemoteFileOptions = {},
+): Promise<RemoteFileShareResult> {
+  const { source, currentPath, items } = params;
+  if (items.length === 0) {
+    return Promise.resolve({ ok: false, message: "没有可分享的文件" });
+  }
+  if (options.signal?.aborted) {
+    return Promise.resolve({ ok: false, canceled: true });
+  }
+
+  const paths = items.map((item) =>
+    item.path ? item.path : joinPath(currentPath, item.name),
+  );
+  const remotePath =
+    paths.length === 1 ? paths[0] : `${currentPath} (${paths.length} 项)`;
+  const shareKey = `${source}\n${remotePath}`;
+
+  if (pendingRemoteShares.has(shareKey)) {
+    return Promise.resolve({
+      ok: false,
+      canceled: true,
+      message: "该文件正在准备分享，请稍候",
+    });
+  }
+
+  refreshDownloads();
+
+  const singleFile = items.length === 1 && !isDirItem(items[0]);
+  const localTask = _tasks().find(
+    (t) =>
+      t.source === source &&
+      t.remotePath === remotePath &&
+      localTaskFileReady(t) &&
+      (!singleFile ||
+        t.totalBytes === null ||
+        items[0].size <= 0 ||
+        t.totalBytes === items[0].size),
+  );
+  if (localTask) {
+    pendingRemoteShares.add(shareKey);
+    return shareDownloadedFile(localTask.id)
+      .then((res) => ({
+        ok: res.ok,
+        message: res.message ?? undefined,
+        taskId: localTask.id,
+      }))
+      .finally(() => {
+        pendingRemoteShares.delete(shareKey);
+      });
+  }
+
+  pendingRemoteShares.add(shareKey);
+
+  const task = enqueueResourcesDownload(params);
+  if (!task) {
+    pendingRemoteShares.delete(shareKey);
+    // `enqueueResourcesDownload` already toasted the failure reason.
+    return Promise.resolve({ ok: false });
+  }
+
+  if (task.status !== "completed") {
+    showToast("文件下载完成后将自动打开分享面板", "default", 3600);
+  }
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_SHARE_WAIT_TIMEOUT_MS;
+
+  return new Promise<RemoteFileShareResult>((resolve) => {
+    let settled = false;
+    let timer: number | undefined;
+
+    const detach = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      taskListeners.delete(check);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+
+    const finish = (result: RemoteFileShareResult) => {
+      if (settled) return;
+      settled = true;
+      detach();
+      pendingRemoteShares.delete(shareKey);
+      resolve(result);
+    };
+
+    const onAbort = () => {
+      finish({ ok: false, canceled: true, taskId: task.id });
+    };
+
+    const check = () => {
+      if (settled) return;
+      if (options.signal?.aborted) {
+        onAbort();
+        return;
+      }
+      const current = _tasks().find((t) => t.id === task.id);
+      if (!current) {
+        finish({
+          ok: false,
+          message: "下载任务已被移除，无法分享该文件",
+          taskId: task.id,
+        });
+        return;
+      }
+      if (current.status === "completed") {
+        if (!localTaskFileReady(current)) {
+          finish({
+            ok: false,
+            message: "下载完成的本地文件不存在，无法分享",
+            taskId: current.id,
+          });
+          return;
+        }
+        settled = true;
+        detach();
+        void shareDownloadedFile(current.id).then((res) => {
+          pendingRemoteShares.delete(shareKey);
+          resolve({
+            ok: res.ok,
+            message: res.message ?? undefined,
+            taskId: current.id,
+          });
+        });
+        return;
+      }
+      if (current.status === "canceled") {
+        finish({ ok: false, canceled: true, taskId: current.id });
+        return;
+      }
+      if (current.status === "failed") {
+        // `refreshDownloads` already toasted a generic failure; only add specific detail.
+        finish({
+          ok: false,
+          message: current.error ? `下载失败：${current.error}` : undefined,
+          taskId: current.id,
+        });
+      }
+    };
+
+    taskListeners.add(check);
+    options.signal?.addEventListener("abort", onAbort);
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        finish({
+          ok: false,
+          message: "等待下载完成超时，可稍后在下载列表中分享",
+          taskId: task.id,
+        });
+      }, timeoutMs);
+    }
+    check();
+  });
 }

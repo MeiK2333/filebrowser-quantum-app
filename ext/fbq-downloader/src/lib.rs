@@ -282,19 +282,46 @@ impl Downloader {
         }
     }
 
-    /// Shares a completed downloaded file via the system share sheet.
-    pub fn share_file(sys: System, id: String) -> Result<DownloadActionResult, JsError> {
-        let eng = global_engine(sys.data_dir).map_err(JsError::Error)?;
-        match eng.share_file(&id) {
-            Ok(()) => Ok(DownloadActionResult {
-                ok: true,
-                message: None,
-            }),
-            Err(msg) => Ok(DownloadActionResult {
-                ok: false,
-                message: Some(msg),
-            }),
-        }
+    /// Shares a completed downloaded file via the system share sheet. Resolves once the
+    /// chooser has been launched from the app's UI thread (or with a failure message).
+    pub fn share_file(sys: System, id: String) -> Later<DownloadActionResult> {
+        let data_dir = sys.data_dir;
+        Later::new(async move {
+            let resolved = global_engine(data_dir).and_then(|eng| eng.shareable_file(&id));
+            let (path, mime_hint) = match resolved {
+                Ok(pair) => pair,
+                Err(msg) => {
+                    return Ok::<_, JsError>(DownloadActionResult {
+                        ok: false,
+                        message: Some(msg),
+                    });
+                }
+            };
+
+            #[cfg(target_os = "android")]
+            let outcome: Result<(), String> =
+                match run_on_main_thread(move || android::share_file(&path, &mime_hint)).await {
+                    Ok(inner) => inner,
+                    Err(err) => Err(format!("无法打开系统分享面板：{err}")),
+                };
+
+            #[cfg(not(target_os = "android"))]
+            let outcome: Result<(), String> = {
+                let _ = (path, mime_hint);
+                Err("系统分享仅支持在 Android 设备上运行".to_owned())
+            };
+
+            Ok::<_, JsError>(match outcome {
+                Ok(()) => DownloadActionResult {
+                    ok: true,
+                    message: None,
+                },
+                Err(msg) => DownloadActionResult {
+                    ok: false,
+                    message: Some(msg),
+                },
+            })
+        })
     }
 }
 

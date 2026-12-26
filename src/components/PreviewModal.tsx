@@ -17,6 +17,7 @@ import { LocalFiles } from "fbq-downloader";
 import {
   openDownloadedExternally,
   readDownloadedText,
+  type RemoteFileShareResult,
   shareDownloadedFile,
 } from "../downloads";
 import type { ResourceItem } from "../types";
@@ -52,7 +53,7 @@ export interface PreviewTarget {
   dirPath: string;
   item: ResourceItem;
   siblings: ResourceItem[];
-  /** Present when previewing a locally downloaded file offline from DownloadsModal. */
+  /** Present when previewing a locally downloaded file offline from the downloads list. */
   localDownload?: LocalDownloadPreviewInfo;
   /** Mapping from sibling item name -> local download info for offline gallery navigation. */
   localSiblingsByName?: Record<string, LocalDownloadPreviewInfo>;
@@ -66,18 +67,26 @@ export interface PreviewModalProps {
   onSaved: () => void;
   onDownload: (target: PreviewTarget) => void;
   onToast: (message: string, tone?: ToastTone) => void;
-  onShare: (source: string, path: string) => void;
+  onShareLink: (source: string, path: string) => void;
+  onShareFile: (
+    target: PreviewTarget,
+    signal?: AbortSignal,
+  ) => Promise<RemoteFileShareResult>;
   onSwitchItem: (nextItem: ResourceItem) => void;
 }
 
 export function PreviewModal(props: PreviewModalProps) {
   const loading = signal(false);
   const saving = signal(false);
+  const localShareBusy = signal(false);
+  const fileShareBusy = signal(false);
   const error = signal<string | null>(null);
   const textContent = signal("");
   const originalText = signal("");
   const imageError = signal<string | null>(null);
   const mediaError = signal<string | null>(null);
+  let fileShareAbort: AbortController | null = null;
+  let fileShareTarget: PreviewTarget | null = null;
 
   // Audio player state
   const audioPlaying = signal(false);
@@ -119,7 +128,11 @@ export function PreviewModal(props: PreviewModalProps) {
     disposeAudio();
   };
 
-  cleanup(() => stopPlayback());
+  cleanup(() => {
+    stopPlayback();
+    fileShareAbort?.abort();
+    fileShareAbort = null;
+  });
 
   const isLocal = () => Boolean(props.target()?.localDownload);
 
@@ -151,6 +164,12 @@ export function PreviewModal(props: PreviewModalProps) {
 
   effect(() => {
     const t = props.target();
+    if (fileShareAbort && t !== fileShareTarget) {
+      fileShareAbort.abort();
+      fileShareAbort = null;
+      fileShareTarget = null;
+      fileShareBusy.set(false);
+    }
     const cli = props.client();
     const seq = ++loadSeq;
     let cancelled = false;
@@ -320,12 +339,39 @@ export function PreviewModal(props: PreviewModalProps) {
     props.onDownload(t);
   };
 
-  const handleShareLocal = () => {
+  const handleShareLocal = async () => {
     const local = props.target()?.localDownload;
-    if (!local) return;
-    const res = shareDownloadedFile(local.taskId);
-    if (!res.ok) {
-      props.onToast(res.message || "无法分享该文件", "warning");
+    if (!local || localShareBusy()) return;
+    localShareBusy.set(true);
+    try {
+      const res = await shareDownloadedFile(local.taskId);
+      if (!res.ok) {
+        props.onToast(res.message || "无法分享该文件", "warning");
+      }
+    } finally {
+      localShareBusy.set(false);
+    }
+  };
+
+  const handleShareRemoteFile = async () => {
+    const t = props.target();
+    if (!t || t.localDownload || fileShareBusy()) return;
+    fileShareAbort?.abort();
+    const controller = new AbortController();
+    fileShareAbort = controller;
+    fileShareTarget = t;
+    fileShareBusy.set(true);
+    try {
+      const res = await props.onShareFile(t, controller.signal);
+      if (!res.ok && !res.canceled && res.message) {
+        props.onToast(res.message, "warning");
+      }
+    } finally {
+      if (fileShareAbort === controller) {
+        fileShareAbort = null;
+        fileShareTarget = null;
+        fileShareBusy.set(false);
+      }
     }
   };
 
@@ -751,22 +797,36 @@ export function PreviewModal(props: PreviewModalProps) {
                     <If
                       when={Boolean(localInfo())}
                       else={
-                        <View class="w-full flex-row gap-3">
+                        <View class="w-full gap-2.5">
+                          <View class="w-full flex-row gap-3">
+                            <Button
+                              variant="primary"
+                              size="md"
+                              leadingIcon="download"
+                              label="下载到应用内"
+                              onPress={handleDownloadOrOpenExternal}
+                              class="flex-1"
+                            />
+                            <Button
+                              variant="outline"
+                              size="md"
+                              leadingIcon="link"
+                              label="分享链接…"
+                              testID="preview-share-link-btn"
+                              onPress={() => props.onShareLink(target().source, fullPath())}
+                              class="flex-1"
+                            />
+                          </View>
                           <Button
-                            variant="primary"
-                            size="md"
-                            leadingIcon="download"
-                            label="下载到应用内"
-                            onPress={handleDownloadOrOpenExternal}
-                            class="flex-1"
-                          />
-                          <Button
-                            variant="outline"
+                            variant="secondary"
                             size="md"
                             leadingIcon="share"
-                            label="分享…"
-                            onPress={() => props.onShare(target().source, fullPath())}
-                            class="flex-1"
+                            label={fileShareBusy() ? "准备分享文件…" : "分享文件到其他应用…"}
+                            busy={fileShareBusy()}
+                            disabled={fileShareBusy()}
+                            testID="preview-share-file-btn"
+                            onPress={() => void handleShareRemoteFile()}
+                            class="w-full"
                           />
                         </View>
                       }
@@ -785,7 +845,10 @@ export function PreviewModal(props: PreviewModalProps) {
                           size="md"
                           leadingIcon="share"
                           label="分享文件"
-                          onPress={handleShareLocal}
+                          busy={localShareBusy()}
+                          disabled={localShareBusy()}
+                          testID="preview-local-share-file-btn"
+                          onPress={() => void handleShareLocal()}
                           class="w-full"
                         />
                       </View>

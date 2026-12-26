@@ -191,8 +191,8 @@ export function DownloadsView(props: DownloadsViewProps) {
     }
   };
 
-  const handleShare = (task: DownloadTask) => {
-    const res = shareDownloadedFile(task.id);
+  const handleShare = async (task: DownloadTask) => {
+    const res = await shareDownloadedFile(task.id);
     if (!res.ok) {
       props.onToast(res.message || "无法分享该文件", "warning");
     }
@@ -574,7 +574,7 @@ export function DownloadsView(props: DownloadsViewProps) {
                   onPress={() => {
                     const t = task();
                     actionTask.set(null);
-                    handleShare(t);
+                    void handleShare(t);
                   }}
                 />
               </If>

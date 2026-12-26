@@ -725,28 +725,19 @@ impl DownloadEngine {
         }
     }
 
-    pub fn share_file(&self, id: &str) -> Result<(), String> {
+    /// Validates that a completed task's local file exists and returns `(path, mime_type)`.
+    pub fn shareable_file(&self, id: &str) -> Result<(PathBuf, String), String> {
         let snap = self
             .get(id)
             .ok_or_else(|| "找不到指定的下载任务".to_owned())?;
         if snap.record.status != TaskStatus::Completed {
             return Err("文件尚未下载完成".to_owned());
         }
-        let path = Path::new(&snap.record.local_path);
-        if !path.exists() {
+        let path = PathBuf::from(&snap.record.local_path);
+        if !path.is_file() {
             return Err("本地文件不存在，可能已被删除".to_owned());
         }
-
-        #[cfg(target_os = "android")]
-        {
-            android::share_file(path, &snap.record.mime_type)
-        }
-
-        #[cfg(not(target_os = "android"))]
-        {
-            let _ = path;
-            Err("系统分享仅支持在 Android 设备上运行".to_owned())
-        }
+        Ok((path, snap.record.mime_type))
     }
 
     pub fn storage_stats(&self) -> StorageStatsData {

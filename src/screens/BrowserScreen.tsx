@@ -35,6 +35,7 @@ import {
   activeDownloadCount,
   enqueueResourcesDownload,
   refreshDownloads,
+  shareRemoteResourceAsFile,
   toLocalFileUrl,
 } from "../downloads";
 import {
@@ -575,6 +576,21 @@ export function BrowserScreen(props: BrowserScreenProps) {
       source: currentSource(),
       currentPath: currentPath(),
       items,
+    });
+  };
+
+  const handleShareRemoteItems = (items: ResourceItem[]) => {
+    if (items.length === 0) return;
+    void shareRemoteResourceAsFile({
+      client: props.client(),
+      serverName: props.profile().name,
+      source: currentSource(),
+      currentPath: currentPath(),
+      items,
+    }).then((res) => {
+      if (!res.ok && !res.canceled && res.message) {
+        props.onToast(res.message, "warning");
+      }
     });
   };
 
@@ -1573,6 +1589,17 @@ export function BrowserScreen(props: BrowserScreenProps) {
                 }}
               />
 
+              <SheetActionItem
+                testID="sheet-share-file-btn"
+                icon="share"
+                label={isDirItem(item()) ? "打包分享 (ZIP)…" : "分享文件…"}
+                onPress={() => {
+                  const target = item();
+                  actionItem.set(null);
+                  handleShareRemoteItems([target]);
+                }}
+              />
+
               <Separator class="my-1" />
 
               <If when={canModify()}>
@@ -1634,8 +1661,9 @@ export function BrowserScreen(props: BrowserScreenProps) {
 
               <If when={canShare()}>
                 <SheetActionItem
-                  icon="share"
-                  label="分享…"
+                  testID="sheet-share-link-btn"
+                  icon="link"
+                  label="分享链接…"
                   onPress={() => {
                     const target = item();
                     actionItem.set(null);
@@ -1727,10 +1755,22 @@ export function BrowserScreen(props: BrowserScreenProps) {
           });
         }}
         onToast={props.onToast}
-        onShare={(src, path) => {
+        onShareLink={(src, path) => {
           previewTarget.set(null);
           shareTarget.set({ source: src, path });
         }}
+        onShareFile={(t, signal) =>
+          shareRemoteResourceAsFile(
+            {
+              client: props.client(),
+              serverName: props.profile().name,
+              source: t.source,
+              currentPath: t.dirPath,
+              items: [t.item],
+            },
+            { signal },
+          )
+        }
         onSwitchItem={(nextItem) => {
           const cur = previewTarget();
           if (cur) {

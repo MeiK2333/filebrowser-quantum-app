@@ -185,12 +185,68 @@ pub fn open_file(path: &Path, mime_hint: &str) -> Result<(), String> {
     }
 }
 
+/// Picks a clean `type/subtype` MIME value (stripping `; charset=...` parameters).
+fn clean_mime_type(raw: &str) -> Option<String> {
+    let base = raw.split(';').next().unwrap_or("").trim();
+    if base.is_empty()
+        || base == "application/octet-stream"
+        || !base.contains('/')
+        || base.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(base.to_owned())
+}
+
+/// Prefers the extension-derived MIME type so targets filter accurately, falling back
+/// to the server/task MIME hint and finally `application/octet-stream`.
+fn share_mime_type(mime_hint: &str, extension_mime: &str) -> String {
+    clean_mime_type(extension_mime)
+        .or_else(|| clean_mime_type(mime_hint))
+        .unwrap_or_else(|| "application/octet-stream".to_owned())
+}
+
+/// Reads and clears a pending Java exception, returning a concise readable detail.
+fn take_java_exception_message(env: &mut JNIEnv<'_>, fallback: &str) -> String {
+    let mut detail: Option<String> = None;
+    if let Ok(exc) = env.exception_occurred()
+        && !exc.is_null()
+    {
+        let _ = env.exception_clear();
+        let exc_obj = JObject::from(exc);
+        if let Ok(val) = env.call_method(&exc_obj, "toString", "()Ljava/lang/String;", &[])
+            && let Ok(obj) = val.l()
+            && let Ok(s) = jstring_to_string(env, obj)
+            && !s.trim().is_empty()
+        {
+            detail = Some(s);
+        }
+    }
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+
+    match detail {
+        Some(d) if d.contains("ActivityNotFoundException") => {
+            "没有可接收此文件的应用".to_owned()
+        }
+        Some(d) => {
+            let short: String = d.chars().take(160).collect();
+            format!("{fallback}（{short}）")
+        }
+        None => fallback.to_owned(),
+    }
+}
+
 /// Shares a local file via Android's system Share Sheet (`Intent.ACTION_SEND`).
+///
+/// Best called inside `run_on_main_thread` so `nsh::presenting_activity` can start the
+/// chooser from the foreground activity; falls back to the application context with
+/// `FLAG_ACTIVITY_NEW_TASK` when no activity is available.
 pub fn share_file(path: &Path, mime_hint: &str) -> Result<(), String> {
-    if !path.exists() {
+    if !path.is_file() {
         return Err("本地文件不存在，无法分享".to_owned());
     }
-    let ctx = app_context()?;
     let path_owned = path.to_path_buf();
     let mime_hint_owned = mime_hint.to_owned();
 
@@ -201,7 +257,7 @@ pub fn share_file(path: &Path, mime_hint: &str) -> Result<(), String> {
             Err(err) => return Ok(Err(format!("获取分享 URI 失败：{err}"))),
         };
 
-        let mime = effective_mime(&mime_hint_owned, &served.mime);
+        let mime = share_mime_type(&mime_hint_owned, &served.mime);
         let action = env.new_string("android.intent.action.SEND")?;
         let send = env.new_object(
             "android/content/Intent",
@@ -225,6 +281,33 @@ pub fn share_file(path: &Path, mime_hint: &str) -> Result<(), String> {
                 JValue::Object(served.uri.as_obj()),
             ],
         )?;
+
+        // Set ClipData alongside EXTRA_STREAM so grantUriPermissionFromIntent reliably
+        // grants read access across chooser / OEM share sheets and target apps.
+        let label = path_owned
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "file".to_owned());
+        let label_j = env.new_string(&label)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newRawUri",
+                "(Ljava/lang/CharSequence;Landroid/net/Uri;)Landroid/content/ClipData;",
+                &[
+                    JValue::Object(&label_j),
+                    JValue::Object(served.uri.as_obj()),
+                ],
+            )?
+            .l()?;
+        env.call_method(
+            &send,
+            "setClipData",
+            "(Landroid/content/ClipData;)Landroid/content/Intent;",
+            &[JValue::Object(&clip)],
+        )?;
+
         env.call_method(
             &send,
             "addFlags",
@@ -241,20 +324,46 @@ pub fn share_file(path: &Path, mime_hint: &str) -> Result<(), String> {
                 &[JValue::Object(&send), JValue::Object(&title)],
             )?
             .l()?;
-        env.call_method(
-            &chooser,
-            "addFlags",
-            "(I)Landroid/content/Intent;",
-            &[JValue::Int(
-                FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
-            )],
-        )?;
-        env.call_method(
-            &*ctx,
-            "startActivity",
-            "(Landroid/content/Intent;)V",
-            &[JValue::Object(&chooser)],
-        )?;
+
+        let activity = nsh::presenting_activity(env)?;
+        let start_res = match &activity {
+            Some(act) => env
+                .call_method(
+                    act.as_obj(),
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    &[JValue::Object(&chooser)],
+                )
+                .map(|_| ()),
+            None => {
+                env.call_method(
+                    &chooser,
+                    "addFlags",
+                    "(I)Landroid/content/Intent;",
+                    &[JValue::Int(
+                        FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
+                    )],
+                )?;
+                let ctx = match app_context() {
+                    Ok(c) => c,
+                    Err(msg) => return Ok(Err(msg)),
+                };
+                env.call_method(
+                    &*ctx,
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    &[JValue::Object(&chooser)],
+                )
+                .map(|_| ())
+            }
+        };
+
+        if start_res.is_err() || env.exception_check().unwrap_or(false) {
+            return Ok(Err(take_java_exception_message(
+                env,
+                "拉起系统分享失败",
+            )));
+        }
         Ok(Ok(()))
     });
 

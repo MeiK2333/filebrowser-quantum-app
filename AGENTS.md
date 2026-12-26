@@ -26,8 +26,8 @@ src/
   ui/                   应用风格组件层：唯一封装 nsh/base 的地方
   screens/              页面：LoginScreen、BrowserScreen
   components/           领域组件：PreviewModal、FolderPickerModal、ShareModal、
-                        ShareUploadModal、InputDialog、DownloadsModal、
-                        UploadsView、DownloadsView、SettingsView
+                        ShareUploadModal、InputDialog、UploadsView、
+                        DownloadsView、SettingsView
   store.ts              全局状态：signal 私有，导出读取函数与修改函数
   api.ts                FileBrowser Quantum HTTP 客户端（ApiError）
   downloads.ts          应用内下载任务（原生 Downloader）
@@ -70,7 +70,7 @@ nsh package --target android
 - 现有组件以 `src/ui/index.ts` 为准：`Icon`、`Button`、`IconButton`、`TextInput`、`Textarea`、`Field`、`Switch`、`Checkbox`、`SegmentedTabs`、`BottomNavBar`、`ModalDialog`、`DialogHeader`、`BottomSheet`、`SheetActionItem`、`confirmAction`、`Toaster` / `showToast`、`Card`、`Banner`、`Badge`、`EmptyState`、`PressableRow`、`SelectableCard`、`SectionHeading`、`Separator`、`CategoryThumbnail`、`UiGalleryModal`。
 - `DESIGN.md` 里的 `ListRow` / `CategoryAvatar` 在代码中是 `PressableRow` / `CategoryThumbnail`；`Button` 另有 `media` variant。
 - 图标只用 `<Icon name="…" />`（Lucide 风格 SVG，`tintColor` 取 token）。新图标把路径加进 `src/ui/Icon.tsx` 的 `ICON_PATHS`；不用文字字符或 emoji 充当图标。
-- 确认框：两选项用 `confirmAction`（文案见 4.4）。已知偏离：`src/components/DownloadsView.tsx` 和 `DownloadsModal.tsx` 直接调用 `nsh/base` 的 `AlertDialog.show`，因为需要"取消 / 仅删记录 / 删除记录和文件"三选一。再有三选项需求时先扩展 `src/ui/`，不要在页面里新增 `nsh/base` 导入。
+- 确认框：两选项用 `confirmAction`（文案见 4.4）。已知偏离：`src/components/DownloadsView.tsx` 直接调用 `nsh/base` 的 `AlertDialog.show`，因为需要"取消 / 仅删记录 / 删除记录和文件"三选一。再有三选项需求时先扩展 `src/ui/`，不要在页面里新增 `nsh/base` 导入。
 
 ### 4.3 动效
 
