@@ -28,7 +28,7 @@
 - `Input` / `Textarea` / `Field`：基于 `nsh/base` `Input`，含标签、辅助说明、错误态与统一焦点环。
 - `Switch` / `Checkbox`：基于 `nsh/base` `Switch`、`Checkbox`（含 `indeterminate` 半选态与 SVG 勾选图标）。
 - `SegmentedTabs`：基于 `nsh/base` `Tabs` / `Tab`，带原生弹簧滑动指示器 `indicatorClass`。
-- `BottomNavBar`：基于 `nsh/base` `Tabs` / `Tab` 的底部主导航栏（首页 / 上传 / 下载 / 设置），支持活跃态高亮与进行中任务角标。
+- `BottomNavBar`：基于 `nsh/base` `Tabs` / `Tab` 的底部主导航栏（首页 / 上传 / 下载 / 统计 / 设置），支持活跃态高亮与进行中任务角标。
 - `ModalDialog` / `BottomSheet` / `SheetActionItem`：基于 `nsh/base` `Dialog` 与 `Sheet`，统一遮罩、圆角、抓取条与无障碍标签。
 - `confirmAction`：基于 `nsh/base` `AlertDialog.show`，遵循结果导向的确认用词规范。
 - `Toaster` / `toast`：基于 `nsh/base` `ToastManager`、`ToastStack`、`Toast` 与 `Overlay`，支持原生入场/退场与滑动关闭。
@@ -76,3 +76,12 @@
 | 图片上一张/下一张切换 | 即时切换源图 + `Image` 渐入 | 无额外动画 |
 | 音频播放/暂停与快进按钮 | `Button` 按下缩放 `0.97`，状态文字与图标同步更新 | `motion-reduce:active:scale-100` |
 | 文本编辑保存状态（保存 ↔ 已保存） | `Button` 禁用态 + 忙碌态即时反馈 | 即时反馈 |
+
+### 4. 活动统计（`StatsView`）
+
+| 状态变化 | 工具与 Token | 减少动态效果下 |
+| --- | --- | --- |
+| 统计时间范围切换 | `SegmentedTabs` 原生弹簧滑动 `indicatorClass` | `Tabs` 原生遵守减少动态效果，立即到位 |
+| 刷新、重试按钮按下与禁用 | `Button` / `IconButton` 按下缩放 `0.97` / `0.95` + 禁用透明度 `disabled:opacity-45` | `motion-reduce:active:scale-100`，颜色与透明度即时切换 |
+| 加载中横幅与错误状态出现/消失 | 条件切换 `<If>` + `Banner` / `EmptyState` 原地展示（无抖动或位移过渡） | 即时显示/隐藏 |
+| 统计数据、趋势柱形与类型分布刷新 | 请求完成后即时更新数值、比例条宽度与柱高，不做数据补间动画 | 即时切换 |

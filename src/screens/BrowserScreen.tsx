@@ -26,6 +26,7 @@ import {
 import { SettingsView } from "../components/SettingsView";
 import { ShareModal } from "../components/ShareModal";
 import { ShareUploadModal } from "../components/ShareUploadModal";
+import { StatsView } from "../components/StatsView";
 import { UploadsView } from "../components/UploadsView";
 import type { IncomingSharedFile } from "../store";
 import {
@@ -97,7 +98,7 @@ export interface BrowserScreenProps {
   onToast: (message: string, tone?: ToastTone) => void;
 }
 
-type MainTab = "home" | "uploads" | "downloads" | "settings";
+type MainTab = "home" | "uploads" | "downloads" | "stats" | "settings";
 
 type InputDialogMode =
   | null
@@ -186,6 +187,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
       badge: activeDownloadCount(),
       testID: "nav-tab-downloads",
     },
+    { value: "stats", label: "统计", icon: "chart", testID: "nav-tab-stats" },
     { value: "settings", label: "设置", icon: "settings", testID: "nav-tab-settings" },
   ]);
 
@@ -1281,7 +1283,16 @@ export function BrowserScreen(props: BrowserScreenProps) {
         />
       </If>
 
-      {/* TAB 4: SETTINGS */}
+      {/* TAB 4: STATS */}
+      <If when={activeTab() === "stats"}>
+        <StatsView
+          client={props.client}
+          isAdmin={() => Boolean(props.user().permissions?.admin)}
+          onAuthExpired={(reason) => props.onDisconnect(reason)}
+        />
+      </If>
+
+      {/* TAB 5: SETTINGS */}
       <If when={activeTab() === "settings"}>
         <SettingsView
           profile={props.profile}

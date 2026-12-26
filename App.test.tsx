@@ -528,6 +528,150 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.waitFor("id:uploads-view");
     expect(app.texts()).toContain("icon.png");
   });
+
+  test("shows server activity statistics in stats tab placed before settings", async () => {
+    const groupedQueries: URLSearchParams[] = [];
+    let listCalls = 0;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const app = await open("./App.tsx", {
+      platform: "android",
+      network: {
+        "POST http://192.168.3.10:8080/api/auth/login*": {
+          status: 200,
+          body: "mock-jwt-token",
+        },
+        "GET http://192.168.3.10:8080/api/users*": {
+          status: 200,
+          body: MOCK_USER,
+        },
+        "GET http://192.168.3.10:8080/api/resources*": {
+          status: 200,
+          body: {
+            name: "ROMS",
+            path: "/",
+            source: "ROMS",
+            type: "directory",
+            size: 4096,
+            folders: [],
+            files: [],
+          },
+        },
+        "GET http://192.168.3.10:8080/api/tools/activity*": (req) => {
+          const url = new URL(req.url);
+          if (url.pathname.endsWith("/grouped")) {
+            groupedQueries.push(url.searchParams);
+            const interval = url.searchParams.get("interval");
+            if (interval === "none") {
+              return {
+                status: 200,
+                body: {
+                  buckets: [
+                    { bucket: 0, seriesKey: "download", eventType: "download", count: 12 },
+                    { bucket: 0, seriesKey: "upload", eventType: "upload", count: 5 },
+                    { bucket: 0, seriesKey: "login", eventType: "login", count: 3 },
+                    { bucket: 0, seriesKey: "shareCreate", eventType: "shareCreate", count: 2 },
+                  ],
+                },
+              };
+            }
+            const from = Number(url.searchParams.get("from")) || 0;
+            const step = interval === "day" ? 86400 : 3600;
+            const start = Math.floor(from / step) * step;
+            const peak = interval === "day" ? 15 : 9;
+            return {
+              status: 200,
+              body: {
+                buckets: [
+                  { bucket: start, seriesKey: "total", count: 4 },
+                  { bucket: start + step, seriesKey: "total", count: peak },
+                ],
+              },
+            };
+          }
+          listCalls += 1;
+          return {
+            status: 200,
+            body: {
+              items: [
+                {
+                  id: 101,
+                  createdAt: nowSec - 60,
+                  username: "admin",
+                  eventType: "download",
+                  source: "ROMS",
+                  path: "/docs/report.pdf",
+                },
+                {
+                  id: 102,
+                  createdAt: nowSec - 120,
+                  username: "admin",
+                  eventType: "logout",
+                },
+              ],
+              total: 22,
+              page: 1,
+              limit: 20,
+              totalPages: 2,
+            },
+          };
+        },
+      },
+    });
+
+    await app.waitFor("id:login-screen");
+    await app.type("id:login-url-input", "http://192.168.3.10:8080");
+    await app.type("id:login-username-input", "admin");
+    await app.type("id:login-password-input", "admin");
+    await app.press("id:login-connect-btn");
+    await app.waitFor("id:home-view");
+
+    // 1. Bottom navigation order: 统计 sits between 下载 and 设置
+    const tabLabels = ["首页", "上传", "下载", "统计", "设置"];
+    expect(app.texts().filter((t) => tabLabels.includes(t))).toEqual(tabLabels);
+
+    // 2. Entering stats loads summary buckets, time trend, and recent activity
+    await app.press("id:nav-tab-stats");
+    await app.waitFor("id:stats-view");
+    await app.waitFor("text:单时段最高 9 次");
+    expect(app.texts("id:stats-total-count").join("")).toBe("22");
+    expect(app.texts("id:stats-count-upload").join("")).toBe("5");
+    expect(app.texts("id:stats-count-download").join("")).toBe("12");
+    expect(app.texts("id:stats-count-share").join("")).toBe("2");
+    expect(app.texts("id:stats-count-login").join("")).toBe("3");
+
+    const statsText = app.texts("id:stats-view").join("");
+    expect(statsText).toContain("/docs/report.pdf");
+    expect(statsText).toContain("数据源：ROMS");
+    expect(statsText).toContain("退出登录");
+    expect(statsText).toContain("全站记录");
+
+    // Query parameters use Unix seconds and valid server groupings
+    const summaryQuery = groupedQueries.find((q) => q.get("interval") === "none");
+    const trendQuery = groupedQueries.find((q) => q.get("interval") === "hour");
+    expect(summaryQuery?.get("splitBy")).toBe("eventType");
+    expect(trendQuery?.get("splitBy")).toBe("none");
+    expect(
+      Number(summaryQuery?.get("to")) - Number(summaryQuery?.get("from")),
+    ).toBe(86400);
+    expect(Number(summaryQuery?.get("from"))).toBeLessThan(1e11);
+    expect(listCalls).toBe(1);
+
+    // 3. Switching to 7 days re-queries day buckets and updates the trend
+    await app.press("id:stats-range-7d");
+    await app.waitFor("text:单时段最高 15 次");
+    const dayQuery = groupedQueries.find((q) => q.get("interval") === "day");
+    expect(dayQuery?.get("splitBy")).toBe("none");
+    expect(Number(dayQuery?.get("to")) - Number(dayQuery?.get("from"))).toBe(7 * 86400);
+    expect(listCalls).toBe(2);
+
+    // 4. Switching to settings and home hides stats cleanly
+    await app.press("id:nav-tab-settings");
+    await app.waitFor("id:settings-view");
+    expect(app.shows("id:stats-view")).toBe(false);
+    await app.press("id:nav-tab-home");
+    await app.waitFor("id:home-view");
+  });
 });
 
 describe("FileBrowser Quantum Live Integration (192.168.3.10:8080)", () => {

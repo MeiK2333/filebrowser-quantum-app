@@ -108,6 +108,54 @@ export interface ShareLink {
   title?: string;
 }
 
+/** Metadata attached to an activity event returned by `/api/tools/activity`. */
+export interface ActivityEventDetails {
+  targetUsername?: string;
+  path?: string;
+  targetPath?: string;
+  loginMethod?: string;
+  bytes?: number;
+}
+
+/** One server-side activity log entry (timestamps in Unix seconds). */
+export interface ActivityEvent {
+  id: number;
+  createdAt: number;
+  username: string;
+  eventType: string;
+  source?: string;
+  path?: string;
+  targetPath?: string;
+  shareHash?: string;
+  tokenName?: string;
+  authMethod?: string;
+  ipAddress?: string;
+  details?: ActivityEventDetails;
+}
+
+/** Paginated response from `GET /api/tools/activity`. */
+export interface ActivityListResponse {
+  items: ActivityEvent[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+/** One aggregated bucket from `GET /api/tools/activity/grouped`. */
+export interface ActivityStatsBucket {
+  bucket: number;
+  seriesKey: string;
+  seriesLabel?: string;
+  count: number;
+  eventType?: string;
+}
+
+/** Response from `GET /api/tools/activity/grouped`. */
+export interface ActivityGroupedResponse {
+  buckets: ActivityStatsBucket[];
+}
+
 export type SortKey = "name" | "size" | "modified" | "type";
 export type SortDir = "asc" | "desc";
 export type ViewMode = "list" | "grid";

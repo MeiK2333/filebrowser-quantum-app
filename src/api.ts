@@ -1,4 +1,6 @@
 import type {
+  ActivityGroupedResponse,
+  ActivityListResponse,
   BulkDeleteItem,
   BulkDeleteResponse,
   DirectoryInfo,
@@ -283,6 +285,46 @@ export class FileBrowserClient {
     });
     const data = await res.json();
     return Array.isArray(data) ? (data as SearchResult[]) : [];
+  }
+
+  /** Lists server-side activity log entries (requires v2.0.0+ and activityViewer tool access). */
+  async listActivity(options: {
+    from: number;
+    to: number;
+    page?: number;
+    limit?: number;
+  }): Promise<ActivityListResponse> {
+    const params = new URLSearchParams({
+      from: String(options.from),
+      to: String(options.to),
+      page: String(options.page ?? 1),
+      limit: String(options.limit ?? 20),
+    });
+    const res = await this.request(`/api/tools/activity?${params.toString()}`, {
+      method: "GET",
+      headers: this.authHeaders(),
+    });
+    return (await res.json()) as ActivityListResponse;
+  }
+
+  /** Returns aggregated activity counts grouped by time interval or event type. */
+  async getActivityGrouped(options: {
+    from: number;
+    to: number;
+    interval: "minute" | "hour" | "day" | "none";
+    splitBy?: "eventType" | "user" | "none";
+  }): Promise<ActivityGroupedResponse> {
+    const params = new URLSearchParams({
+      from: String(options.from),
+      to: String(options.to),
+      interval: options.interval,
+      splitBy: options.splitBy ?? "eventType",
+    });
+    const res = await this.request(`/api/tools/activity/grouped?${params.toString()}`, {
+      method: "GET",
+      headers: this.authHeaders(),
+    });
+    return (await res.json()) as ActivityGroupedResponse;
   }
 
   async createArchive(payload: {
