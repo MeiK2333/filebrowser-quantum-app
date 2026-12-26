@@ -1,4 +1,5 @@
 import { batch, Keyboard, safeArea, Scroll, signal, Text, View } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { ApiError, FileBrowserClient } from "../api";
 import type { LoginSuccessPayload } from "../store";
 import type { AppPreferences, ServerProfile, ThemeScheme, UserInfo } from "../types";
@@ -14,7 +15,7 @@ import {
   IconButton,
   ModalDialog,
   MOTION,
-  SectionHeading,
+  PressableRow,
   SegmentedTabs,
   Select,
   showToast,
@@ -35,8 +36,15 @@ const CONCURRENT_DOWNLOAD_OPTIONS = Array.from({ length: 10 }, (_, i) => ({
   label: String(i + 1),
 }));
 
+type SettingsSection = "root" | "account" | "general" | "download";
+
 function isCurrentProfile(p: ServerProfile, current: ServerProfile): boolean {
   return p.id === current.id || (p.url === current.url && p.username === current.username);
+}
+
+function profileServerLabel(p: Pick<ServerProfile, "name" | "url">): string {
+  const host = p.url.replace(/^https?:\/\//i, "");
+  return p.name && p.name !== host ? `${p.name} · ${p.url}` : p.url;
 }
 
 function loginErrorMessage(err: unknown): string {
@@ -60,6 +68,7 @@ export interface SettingsViewProps {
 }
 
 export function SettingsView(props: SettingsViewProps) {
+  const section = signal<SettingsSection>("root");
   const dialogOpen = signal(false);
   const editingId = signal<string | null>(null);
   const connectMode = signal(false);
@@ -74,13 +83,25 @@ export function SettingsView(props: SettingsViewProps) {
   const dialogError = signal<string | null>(null);
   const connectingId = signal<string | null>(null);
 
+  // SettingsView mounts after BrowserScreen, so its listener runs first and pops subpages first.
+  BackHandler.on("press", () => {
+    if (section() === "root") return false;
+    section.set("root");
+    return true;
+  });
+
   const isBusy = () => dialogBusy() || connectingId() !== null;
   const dialogTitle = () =>
-    connectMode() ? "连接账号" : editingId() ? "编辑账号" : "新增账号";
+    connectMode() ? "连接账号" : editingId() ? "编辑账号" : "添加其他账号";
   const concurrentValue = () =>
     String(Math.max(1, Math.min(10, Math.round(props.preferences().maxConcurrentDownloads || 2))));
+  const otherProfiles = () =>
+    props.profiles().filter((p) => !isCurrentProfile(p, props.profile()));
+  const currentSavedProfile = () =>
+    props.profiles().find((p) => isCurrentProfile(p, props.profile()));
 
   const openAddDialog = () => {
+    if (isBusy()) return;
     batch(() => {
       editingId.set(null);
       connectMode.set(false);
@@ -97,6 +118,7 @@ export function SettingsView(props: SettingsViewProps) {
   };
 
   const openProfileDialog = (p: ServerProfile, forConnect: boolean) => {
+    if (isBusy()) return;
     batch(() => {
       editingId.set(p.id);
       connectMode.set(forConnect);
@@ -228,6 +250,7 @@ export function SettingsView(props: SettingsViewProps) {
   };
 
   const handleConnectRow = async (p: ServerProfile) => {
+    if (isBusy()) return;
     if (!p.savePassword || !p.password) {
       openProfileDialog(p, true);
       return;
@@ -266,162 +289,193 @@ export function SettingsView(props: SettingsViewProps) {
 
   return (
     <View testID="settings-view" class="flex-1 bg-background min-h-0">
-      <Scroll
-        testID="settings-scroll"
-        fadingEdgeLength={MOTION.scrollFadingEdge}
-        class="flex-1"
-        keyboardShouldPersistTaps="handled"
-        contentClass="p-4 gap-6 pb-6"
-      >
-        {/* 1. Account */}
-        <View class="gap-2.5">
-          <SectionHeading
-            title="账号"
-            trailing={
-              <Button
-                testID="account-add-btn"
-                variant="secondary"
-                size="sm"
-                leadingIcon="plus"
-                label="新增账号"
-                disabled={isBusy()}
-                onPress={openAddDialog}
-              />
-            }
-          />
-
-          <Card padding="md" class="gap-3">
-            <View class="flex-row items-center gap-3">
-              <View class="size-11 items-center justify-center rounded-(--radius) bg-primary/15">
-                <Icon name="server" size="md" color="primary" />
-              </View>
-              <View class="flex-1 min-w-0 gap-0.5">
-                <View class="flex-row items-center gap-2">
-                  <Text class="line-clamp-1 flex-1 text-base font-semibold text-foreground">
-                    {props.profile().name}
-                  </Text>
-                  <Badge label="当前连接" tone="primary" />
-                </View>
-                <Text class="line-clamp-1 text-xs text-muted-foreground">
-                  {props.profile().url}
-                </Text>
-                <Text class="line-clamp-1 text-xs text-muted-foreground">
-                  {`用户：${props.user().username}`}
-                </Text>
-              </View>
-            </View>
-            <Button
-              testID="logout-btn"
-              variant="danger-soft"
-              size="sm"
-              leadingIcon="logOut"
-              label="断开连接"
-              disabled={isBusy()}
-              onPress={props.onDisconnect}
-            />
-          </Card>
-
-          <If
-            when={props.profiles().length > 0}
-            else={
-              <Text class="px-1 py-1 text-xs text-muted-foreground">
-                暂无已保存的账号，点击「新增账号」添加。
-              </Text>
-            }
+      {/* Remount Scroll per section so each drill-down starts at the top. */}
+      <Each of={[section()]} key={(s) => s}>
+        {(current) => (
+          <Scroll
+            testID="settings-scroll"
+            fadingEdgeLength={MOTION.scrollFadingEdge}
+            class="flex-1"
+            keyboardShouldPersistTaps="handled"
+            contentClass="p-4 gap-4 pb-6"
           >
-            <View class="gap-2">
-              <Each of={props.profiles()} key={(p) => p.id}>
-                {(p) => {
-                  const current = () => isCurrentProfile(p(), props.profile());
-                  return (
-                    <Card padding="sm" class="flex-row items-center gap-2">
-                      <View class="flex-1 min-w-0 gap-0.5">
-                        <View class="flex-row items-center gap-2">
+            <If when={current() === "root"}>
+              <Card padding="none" class="overflow-hidden">
+                <PressableRow
+                  testID="settings-entry-account"
+                  accessibilityLabel={`账号，当前登录 ${props.user().username}`}
+                  onPress={() => section.set("account")}
+                  class="min-h-14 flex-row items-center justify-between gap-3 border-b border-border px-4 py-3"
+                >
+                  <View class="shrink-0 flex-row items-center gap-3">
+                    <Icon name="server" size="md" color="muted-foreground" />
+                    <Text class="text-base font-medium text-foreground">账号</Text>
+                  </View>
+                  <View class="flex-1 min-w-0 flex-row items-center justify-end gap-1.5">
+                    <Text class="line-clamp-1 min-w-0 text-sm text-muted-foreground">
+                      {props.user().username}
+                    </Text>
+                    <Icon name="chevronRight" size="sm" color="muted-foreground" />
+                  </View>
+                </PressableRow>
+
+                <PressableRow
+                  testID="settings-entry-general"
+                  onPress={() => section.set("general")}
+                  class="min-h-14 flex-row items-center justify-between gap-3 border-b border-border px-4 py-3"
+                >
+                  <View class="shrink-0 flex-row items-center gap-3">
+                    <Icon name="settings" size="md" color="muted-foreground" />
+                    <Text class="text-base font-medium text-foreground">常规</Text>
+                  </View>
+                  <Icon name="chevronRight" size="sm" color="muted-foreground" />
+                </PressableRow>
+
+                <PressableRow
+                  testID="settings-entry-download"
+                  onPress={() => section.set("download")}
+                  class="min-h-14 flex-row items-center justify-between gap-3 px-4 py-3"
+                >
+                  <View class="shrink-0 flex-row items-center gap-3">
+                    <Icon name="download" size="md" color="muted-foreground" />
+                    <Text class="text-base font-medium text-foreground">下载</Text>
+                  </View>
+                  <Icon name="chevronRight" size="sm" color="muted-foreground" />
+                </PressableRow>
+              </Card>
+            </If>
+
+            <If when={current() === "account"}>
+              <Card padding="none" class="overflow-hidden">
+                {/* Row 1: currently logged-in user */}
+                <View
+                  testID="settings-current-account"
+                  class="min-h-14 flex-row items-center gap-1 border-b border-border ps-4 pe-2 py-2"
+                >
+                  <View class="flex-1 min-w-0 gap-0.5 py-0.5">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="line-clamp-1 min-w-0 shrink text-sm font-semibold text-foreground">
+                        {props.user().username}
+                      </Text>
+                      <Badge label="当前" tone="primary" />
+                    </View>
+                    <Text class="line-clamp-1 text-xs text-muted-foreground">
+                      {profileServerLabel(props.profile())}
+                    </Text>
+                  </View>
+                  <If when={currentSavedProfile()}>
+                    {(saved) => (
+                      <IconButton
+                        testID={`account-edit-${saved().id}`}
+                        icon="edit"
+                        size="sm"
+                        variant="ghost"
+                        accessibilityLabel={`编辑账号 ${saved().name}`}
+                        disabled={isBusy()}
+                        onPress={() => openProfileDialog(saved(), false)}
+                      />
+                    )}
+                  </If>
+                  <IconButton
+                    testID="logout-btn"
+                    icon="logOut"
+                    variant="danger-ghost"
+                    size="sm"
+                    accessibilityLabel="断开连接"
+                    disabled={isBusy()}
+                    onPress={props.onDisconnect}
+                  />
+                </View>
+
+                {/* Rows in between: other recorded accounts */}
+                <Each of={otherProfiles()} key={(p) => p.id}>
+                  {(p) => (
+                    <View class="min-h-14 flex-row items-center gap-1 border-b border-border ps-4 pe-2 py-1">
+                      <PressableRow
+                        testID={`account-connect-${p().id}`}
+                        accessibilityLabel={`连接账号 ${p().name}`}
+                        onPress={() => void handleConnectRow(p())}
+                        class="min-h-12 flex-1"
+                      >
+                        <View class="flex-1 min-w-0 gap-0.5 py-1">
                           <Text class="line-clamp-1 text-sm font-medium text-foreground">
-                            {p().name}
+                            {p().username}
                           </Text>
-                          <If when={current()}>
-                            <Badge label="当前" tone="primary" />
-                          </If>
+                          <Text class="line-clamp-1 text-xs text-muted-foreground">
+                            {profileServerLabel(p())}
+                          </Text>
                         </View>
-                        <Text class="line-clamp-1 text-xs text-muted-foreground">
-                          {`${p().username} · ${p().url}`}
-                        </Text>
-                      </View>
-                      <View class="flex-row items-center gap-1">
-                        <If when={!current()}>
-                          <Button
-                            testID={`account-connect-${p().id}`}
-                            variant="outline"
-                            size="sm"
-                            label="连接"
-                            accessibilityLabel={`连接账号 ${p().name}`}
-                            disabled={isBusy()}
-                            busy={connectingId() === p().id}
-                            onPress={() => void handleConnectRow(p())}
-                          />
-                        </If>
-                        <IconButton
-                          testID={`account-edit-${p().id}`}
-                          icon="edit"
-                          size="sm"
-                          variant="ghost"
-                          accessibilityLabel={`编辑账号 ${p().name}`}
-                          disabled={isBusy()}
-                          onPress={() => openProfileDialog(p(), false)}
-                        />
-                        <IconButton
-                          testID={`account-delete-${p().id}`}
-                          icon="trash"
-                          size="sm"
-                          variant="ghost"
-                          accessibilityLabel={`删除账号 ${p().name}`}
-                          disabled={isBusy()}
-                          onPress={() => void handleDeleteRow(p())}
-                        />
-                      </View>
-                    </Card>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
-        </View>
+                      </PressableRow>
+                      <If when={connectingId() === p().id}>
+                        <Text class="px-1 text-xs text-muted-foreground">连接中…</Text>
+                      </If>
+                      <IconButton
+                        testID={`account-edit-${p().id}`}
+                        icon="edit"
+                        size="sm"
+                        variant="ghost"
+                        accessibilityLabel={`编辑账号 ${p().name}`}
+                        disabled={isBusy()}
+                        onPress={() => openProfileDialog(p(), false)}
+                      />
+                      <IconButton
+                        testID={`account-delete-${p().id}`}
+                        icon="trash"
+                        size="sm"
+                        variant="danger-ghost"
+                        accessibilityLabel={`删除账号 ${p().name}`}
+                        disabled={isBusy()}
+                        onPress={() => void handleDeleteRow(p())}
+                      />
+                    </View>
+                  )}
+                </Each>
 
-        {/* 2. Download */}
-        <View class="gap-2.5">
-          <SectionHeading title="下载" />
-          <Card padding="md">
-            <View class="flex-row items-center justify-between gap-3">
-              <Text class="text-sm text-foreground">同时下载任务数</Text>
-              <Select
-                testID="concurrent-downloads-select"
-                accessibilityLabel="同时下载任务数"
-                options={CONCURRENT_DOWNLOAD_OPTIONS}
-                value={concurrentValue()}
-                onChange={(value) =>
-                  props.onUpdatePreferences({ maxConcurrentDownloads: Number(value) })
-                }
-                class="w-24"
-              />
-            </View>
-          </Card>
-        </View>
+                {/* Last row: add another account */}
+                <PressableRow
+                  testID="account-add-btn"
+                  accessibilityLabel="添加其他账号"
+                  onPress={openAddDialog}
+                  class="min-h-12 flex-row items-center gap-2 px-4 py-3"
+                >
+                  <Icon name="plus" size="md" color="primary" />
+                  <Text class="text-sm font-medium text-primary">添加其他账号</Text>
+                </PressableRow>
+              </Card>
+            </If>
 
-        {/* 3. General */}
-        <View class="gap-2.5">
-          <SectionHeading title="常规" />
-          <Card padding="md" class="gap-2.5">
-            <Text class="text-sm text-foreground">外观</Text>
-            <SegmentedTabs
-              accessibilityLabel="外观模式"
-              options={THEME_OPTIONS}
-              value={props.preferences().themeScheme}
-              onChange={(e) => props.onUpdatePreferences({ themeScheme: e.value })}
-            />
-          </Card>
-        </View>
-      </Scroll>
+            <If when={current() === "download"}>
+              <Card padding="md">
+                <View class="flex-row items-center justify-between gap-3">
+                  <Text class="text-sm text-foreground">同时下载任务数</Text>
+                  <Select
+                    testID="concurrent-downloads-select"
+                    accessibilityLabel="同时下载任务数"
+                    options={CONCURRENT_DOWNLOAD_OPTIONS}
+                    value={concurrentValue()}
+                    onChange={(value) =>
+                      props.onUpdatePreferences({ maxConcurrentDownloads: Number(value) })
+                    }
+                    class="w-24"
+                  />
+                </View>
+              </Card>
+            </If>
+
+            <If when={current() === "general"}>
+              <Card padding="md" class="gap-2.5">
+                <Text class="text-sm text-foreground">外观</Text>
+                <SegmentedTabs
+                  accessibilityLabel="外观模式"
+                  options={THEME_OPTIONS}
+                  value={props.preferences().themeScheme}
+                  onChange={(e) => props.onUpdatePreferences({ themeScheme: e.value })}
+                />
+              </Card>
+            </If>
+          </Scroll>
+        )}
+      </Each>
 
       {/* ACCOUNT ADD / EDIT / CONNECT DIALOG */}
       <ModalDialog

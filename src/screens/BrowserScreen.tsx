@@ -137,6 +137,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
 
   const activeTab = signal<MainTab>("home");
   const downloadsSelectMode = signal<boolean>(false);
+  const settingsEpoch = signal(0);
 
   const currentSource = signal<string>(defaultSource());
   const currentPath = signal<string>(normalizePath(props.initialPath || "/"));
@@ -1325,22 +1326,26 @@ export function BrowserScreen(props: BrowserScreenProps) {
 
       {/* TAB 5: SETTINGS */}
       <If when={activeTab() === "settings"}>
-        <SettingsView
-          profile={props.profile}
-          user={props.user}
-          profiles={props.profiles}
-          preferences={props.preferences}
-          onUpdatePreferences={props.onUpdatePreferences}
-          onSaveProfiles={props.onSaveProfiles}
-          onSwitchAccount={(payload) => {
-            void props.client().logout();
-            props.onLoginSuccess(payload);
-          }}
-          onDisconnect={() => {
-            void props.client().logout();
-            props.onDisconnect();
-          }}
-        />
+        <Each of={[settingsEpoch()]} key={(epoch) => epoch}>
+          {() => (
+            <SettingsView
+              profile={props.profile}
+              user={props.user}
+              profiles={props.profiles}
+              preferences={props.preferences}
+              onUpdatePreferences={props.onUpdatePreferences}
+              onSaveProfiles={props.onSaveProfiles}
+              onSwitchAccount={(payload) => {
+                void props.client().logout();
+                props.onLoginSuccess(payload);
+              }}
+              onDisconnect={() => {
+                void props.client().logout();
+                props.onDisconnect();
+              }}
+            />
+          )}
+        </Each>
       </If>
 
       {/* BOTTOM NAVIGATION BAR (hidden while multi-select batch bar is active) */}
@@ -1356,6 +1361,9 @@ export function BrowserScreen(props: BrowserScreenProps) {
           items={navItems()}
           value={activeTab()}
           onChange={(e) => switchTab(e.value)}
+          onReselect={(e) => {
+            if (e.value === "settings") settingsEpoch.update((n) => n + 1);
+          }}
         />
       </If>
 

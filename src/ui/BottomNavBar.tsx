@@ -22,6 +22,8 @@ export interface BottomNavBarProps<T extends string = string> {
   testID?: string;
   /** Called when the user switches destination. */
   onChange: (e: { value: T }) => void;
+  /** Called when the user presses the already-selected destination again. */
+  onReselect?: (e: { value: T }) => void;
 }
 
 /**
@@ -57,6 +59,8 @@ export function BottomNavBar<T extends string = string>(props: BottomNavBarProps
                 onPress={() => {
                   if (props.value !== item().value) {
                     props.onChange({ value: item().value });
+                  } else {
+                    props.onReselect?.({ value: item().value });
                   }
                 }}
                 class={`group flex-1 min-h-13 items-center justify-center rounded-(--radius) py-1.5 px-1 gap-1 transition-colors duration-150 motion-reduce:transition-none hover:bg-muted/60 ${FOCUS_RING_CLASS}`}

@@ -14,6 +14,7 @@ export type ButtonVariant =
   | "ghost"
   | "danger"
   | "danger-soft"
+  | "danger-ghost"
   | "media";
 
 export type ButtonSize = "sm" | "md" | "lg";
@@ -31,6 +32,8 @@ const VARIANT_CONTAINER: Record<ButtonVariant, string> = {
     "bg-destructive hover:bg-destructive/90 active:bg-destructive/85",
   "danger-soft":
     "bg-destructive/15 hover:bg-destructive/20 active:bg-destructive/25",
+  "danger-ghost":
+    "bg-transparent hover:bg-destructive/10 active:bg-destructive/15",
   media:
     "bg-media-control active:bg-media-control-active",
 };
@@ -42,6 +45,7 @@ const VARIANT_TEXT: Record<ButtonVariant, string> = {
   ghost: "text-foreground font-medium group-selected:text-primary",
   danger: "text-destructive-foreground font-semibold",
   "danger-soft": "text-destructive font-semibold",
+  "danger-ghost": "text-destructive font-medium",
   media: "text-media-foreground font-medium",
 };
 
@@ -52,6 +56,7 @@ const VARIANT_ICON_COLOR: Record<ButtonVariant, ColorTokenName> = {
   ghost: "foreground",
   danger: "destructive-foreground",
   "danger-soft": "destructive",
+  "danger-ghost": "destructive",
   media: "media-foreground",
 };
 

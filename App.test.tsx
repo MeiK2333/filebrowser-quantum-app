@@ -356,14 +356,33 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.back();
     await app.waitUntil(() => !app.shows("id:create-newfile-btn"));
 
-    // 3. Settings bottom tab & hardware back returns to Home tab
+    // 3. Settings root lists three entries; subpage back returns to root, then Home tab
     await app.press("id:nav-tab-settings");
     await app.waitFor("id:settings-view");
+    await app.waitFor("id:settings-entry-account");
+    await app.waitFor("id:settings-entry-general");
+    await app.waitFor("id:settings-entry-download");
+    expect(app.shows("id:logout-btn")).toBe(false);
+    expect(app.shows("id:theme-dark")).toBe(false);
+    expect(app.shows("id:concurrent-downloads-select")).toBe(false);
+    expect(app.texts("id:settings-view")).toContain("admin");
+    expect(app.layout("id:settings-entry-account")!.y).toBeLessThan(
+      app.layout("id:settings-entry-general")!.y,
+    );
+    expect(app.layout("id:settings-entry-general")!.y).toBeLessThan(
+      app.layout("id:settings-entry-download")!.y,
+    );
+    await app.press("id:settings-entry-account");
     await app.waitFor("id:logout-btn");
-    expect(app.texts("role:header")).toContain("账号");
-    expect(app.texts("role:header")).toContain("下载");
-    expect(app.texts("role:header")).toContain("常规");
-    expect(app.texts("role:header")).not.toContain("设置");
+    // Re-pressing the settings tab from a settings subpage pops back to settings root
+    await app.press("id:nav-tab-settings");
+    await app.waitFor("id:settings-entry-account");
+    expect(app.shows("id:logout-btn")).toBe(false);
+    await app.press("id:settings-entry-account");
+    await app.waitFor("id:logout-btn");
+    await app.back();
+    await app.waitFor("id:settings-entry-general");
+    expect(app.shows("id:logout-btn")).toBe(false);
     await app.back();
     await app.waitFor("id:home-view");
   });
@@ -461,6 +480,7 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     // 5. Appearance selection in Settings -> 常规
     await app.press("id:nav-tab-settings");
     await app.waitFor("id:settings-view");
+    await app.press("id:settings-entry-general");
     await app.waitFor("id:theme-dark");
     await app.press("id:theme-dark");
     expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
@@ -540,15 +560,19 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.press("id:login-connect-btn");
     await app.waitFor("text:IMGS");
 
-    // 1. Settings shows current site & user, without the old top "设置" header
+    // 1. Settings root shows 账号 / 常规 / 下载 and the current username on 账号
     await app.press("id:nav-tab-settings");
     await app.waitFor("id:settings-view");
     const settingsText = () => app.texts("id:settings-view").join("");
-    expect(settingsText()).toContain("用户：admin");
-    expect(settingsText()).toContain("192.168.3.10:8080");
+    await app.waitFor("id:settings-entry-account");
+    expect(app.texts("id:settings-view")).toContain("admin");
+    expect(settingsText()).not.toContain("用户：admin");
+    expect(app.shows("id:concurrent-downloads-select")).toBe(false);
+    expect(app.shows("id:account-add-btn")).toBe(false);
     expect(app.texts("role:header")).not.toContain("设置");
 
-    // 2. Concurrent download count dropdown shows plain numbers 1-10
+    // 2. Download subpage holds concurrency setting; system back returns to settings root
+    await app.press("id:settings-entry-download");
     await app.waitFor("id:concurrent-downloads-select");
     await app.press("id:concurrent-downloads-select");
     await app.waitFor("text:10");
@@ -559,8 +583,12 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
     await app.waitUntil(
       () => JSON.parse(app.storage()["fbq.prefs.v1"] || "{}").maxConcurrentDownloads === 10,
     );
+    await app.back();
+    await app.waitFor("id:settings-entry-account");
+    expect(app.shows("id:concurrent-downloads-select")).toBe(false);
 
-    // 3. Add account requires verification before saving (401 is rejected, 200 saves without switching)
+    // 3. Account subpage shows current user, other accounts, then add row; add verifies before saving
+    await app.press("id:settings-entry-account");
     await app.press("id:account-add-btn");
     await app.waitFor("id:account-dialog");
     await app.type("id:account-name-input", "第二台NAS");
@@ -587,8 +615,17 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
       () => (JSON.parse(app.storage()["fbq.profiles.v1"] || "[]") as unknown[]).length === 2,
     );
     expect(loginAttemptsB).toBeGreaterThanOrEqual(2);
-    await app.waitFor("text:第二台NAS");
+    await app.waitUntil(() => app.texts().some((t) => t.includes("第二台NAS")));
     expect(app.shows("id:settings-view")).toBe(true);
+    const bobSaved = (
+      JSON.parse(app.storage()["fbq.profiles.v1"] || "[]") as { id: string; username: string }[]
+    ).find((p) => p.username === "bob")!;
+    expect(
+      app.layout("id:settings-current-account")!.y,
+    ).toBeLessThan(app.layout(`id:account-connect-${bobSaved.id}`)!.y);
+    expect(
+      app.layout(`id:account-connect-${bobSaved.id}`)!.y,
+    ).toBeLessThan(app.layout("id:account-add-btn")!.y);
 
     // 3b. Duplicate add (same normalized URL + username) is rejected locally before login
     const loginCallsBeforeDup = loginAttemptsB;
@@ -654,9 +691,11 @@ describe("FileBrowser Quantum Android App (Mocked)", () => {
       (app.storage()["fbq.session.v1"] || "").includes("192.168.3.20"),
     );
 
-    // 6. Delete the non-current saved account
+    // 6. Delete the non-current saved account from the account subpage
     await app.press("id:nav-tab-settings");
     await app.waitFor("id:settings-view");
+    await app.press("id:settings-entry-account");
+    await app.waitFor("id:account-add-btn");
     app.onDialog(() => "删除");
     await app.press("label:删除账号 192.168.3.10:8080");
     await app.waitUntil(

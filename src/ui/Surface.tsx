@@ -259,6 +259,8 @@ export function SelectableCard(props: SelectableCardProps) {
 export interface PressableRowProps {
   /** Primary press handler. */
   onPress: () => void;
+  /** Stable test identifier. */
+  testID?: string;
   /** Optional long-press handler (touch secondary interaction). */
   onLongPress?: () => void;
   /** Accessible name for the row. */
@@ -278,6 +280,7 @@ export interface PressableRowProps {
 export function PressableRow(props: PressableRowProps) {
   return (
     <View
+      testID={props.testID}
       role="button"
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={{ selected: props.selected }}
