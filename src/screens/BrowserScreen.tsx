@@ -137,6 +137,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
 
   const activeTab = signal<MainTab>("home");
   const downloadsSelectMode = signal<boolean>(false);
+  const uploadsSelectMode = signal<boolean>(false);
   const settingsEpoch = signal(0);
 
   const currentSource = signal<string>(defaultSource());
@@ -178,6 +179,9 @@ export function BrowserScreen(props: BrowserScreenProps) {
       }
       if (next !== "downloads") {
         downloadsSelectMode.set(false);
+      }
+      if (next !== "uploads") {
+        uploadsSelectMode.set(false);
       }
     });
     if (next === "downloads") {
@@ -513,6 +517,46 @@ export function BrowserScreen(props: BrowserScreenProps) {
 
   // Home "+" menu uploads into the directory currently being viewed.
   const homeTarget = () => ({ source: currentSource(), path: currentPath() });
+
+  const handleRetryUploadTasks = (ids: string[]) => {
+    if (ids.length === 0) return;
+    void (async () => {
+      if (ids.length === 1) {
+        const id = ids[0];
+        const task = uploadTasks().find((t) => t.id === id);
+        await retryUploadTask({
+          id,
+          client: props.client(),
+          onAuthExpired: (reason) => props.onDisconnect(reason),
+          onDirectoryMutated: () =>
+            task ? refreshIfCurrent(task.source, parentPath(task.remotePath)) : undefined,
+        });
+        return;
+      }
+      let okCount = 0;
+      let failCount = 0;
+      for (const id of ids) {
+        const task = uploadTasks().find((t) => t.id === id);
+        if (!task) continue;
+        const outcome = await retryUploadTask({
+          id,
+          client: props.client(),
+          notify: false,
+          onAuthExpired: (reason) => props.onDisconnect(reason),
+          onDirectoryMutated: () => refreshIfCurrent(task.source, parentPath(task.remotePath)),
+        });
+        if (outcome === "authExpired") return;
+        if (outcome === "completed") okCount += 1;
+        else failCount += 1;
+      }
+      props.onToast(
+        failCount === 0
+          ? `已重新上传 ${okCount} 个文件`
+          : `批量重试完成：${okCount} 个成功，${failCount} 个失败`,
+        failCount === 0 ? "success" : "warning",
+      );
+    })();
+  };
 
   // --- Download ---
   const handleDownloadItems = (items: ResourceItem[]) => {
@@ -1293,16 +1337,8 @@ export function BrowserScreen(props: BrowserScreenProps) {
           canCreate={() => creatableScopes().length > 0}
           onPickFiles={() => uploadPickPending.set("files")}
           onPickImages={() => uploadPickPending.set("images")}
-          onRetryTask={(id) => {
-            const task = uploadTasks().find((t) => t.id === id);
-            void retryUploadTask({
-              id,
-              client: props.client(),
-              onAuthExpired: (reason) => props.onDisconnect(reason),
-              onDirectoryMutated: () =>
-                task ? refreshIfCurrent(task.source, parentPath(task.remotePath)) : undefined,
-            });
-          }}
+          onRetryTasks={handleRetryUploadTasks}
+          onSelectModeChange={(active) => uploadsSelectMode.set(active)}
           onToast={props.onToast}
         />
       </If>
@@ -1354,6 +1390,7 @@ export function BrowserScreen(props: BrowserScreenProps) {
       <If
         when={
           !(activeTab() === "home" && selectMode()) &&
+          !(activeTab() === "uploads" && uploadsSelectMode()) &&
           !(activeTab() === "downloads" && downloadsSelectMode())
         }
       >

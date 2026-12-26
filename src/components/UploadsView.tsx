@@ -1,12 +1,20 @@
-import { computed, List, signal, Text, View } from "nsh";
-import { removeUploadTask, uploadTasks, type UploadTask } from "../uploads";
+import { batch, computed, List, signal, Text, View } from "nsh";
+import {
+  removeUploadTask,
+  removeUploadTasksBatch,
+  uploadTasks,
+  type UploadTask,
+} from "../uploads";
 import {
   Badge,
   BottomSheet,
+  Button,
   Card,
   CategoryThumbnail,
+  Checkbox,
   EmptyState,
   IconButton,
+  PressableRow,
   SegmentedTabs,
   SheetActionItem,
   type BadgeTone,
@@ -28,8 +36,13 @@ export interface UploadsViewProps {
   canCreate: () => boolean;
   onPickFiles: () => void;
   onPickImages: () => void;
-  onRetryTask: (id: string) => void;
+  onRetryTasks: (ids: string[]) => void;
+  onSelectModeChange?: (active: boolean) => void;
   onToast: (message: string, tone?: ToastTone) => void;
+}
+
+function isSelectable(task: UploadTask): boolean {
+  return task.status === "completed" || task.status === "failed";
 }
 
 function statusBadgeMeta(task: UploadTask): { label: string; tone: BadgeTone } | null {
@@ -48,6 +61,30 @@ function statusBadgeMeta(task: UploadTask): { label: string; tone: BadgeTone } |
 export function UploadsView(props: UploadsViewProps) {
   const filter = signal<UploadFilter>("all");
   const uploadMenuOpen = signal<boolean>(false);
+  const selectMode = signal<boolean>(false);
+  const selectedIds = signal<string[]>([]);
+
+  const setSelectMode = (next: boolean) => {
+    batch(() => {
+      selectMode.set(next);
+      if (!next) selectedIds.set([]);
+    });
+    props.onSelectModeChange?.(next);
+  };
+
+  const enterSelectMode = (id: string) => {
+    batch(() => {
+      selectMode.set(true);
+      selectedIds.set([id]);
+    });
+    props.onSelectModeChange?.(true);
+  };
+
+  const toggleSelect = (id: string) => {
+    selectedIds.update((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
 
   const filteredTasks = computed<UploadTask[]>(() => {
     const all = uploadTasks();
@@ -63,6 +100,41 @@ export function UploadsView(props: UploadsViewProps) {
     }
     return all;
   });
+
+  const selectableFiltered = computed(() => filteredTasks().filter(isSelectable));
+  const allSelected = computed(
+    () =>
+      selectableFiltered().length > 0 &&
+      selectedIds().length === selectableFiltered().length,
+  );
+  const selectIndeterminate = computed(
+    () => selectedIds().length > 0 && selectedIds().length < selectableFiltered().length,
+  );
+  const setSelectAll = (checked: boolean) => {
+    selectedIds.set(checked ? selectableFiltered().map((t) => t.id) : []);
+  };
+
+  const retryableSelectedCount = computed(() => {
+    const selected = new Set(selectedIds());
+    return uploadTasks().filter(
+      (t) => selected.has(t.id) && t.status === "failed" && t.retryable,
+    ).length;
+  });
+
+  const handleBatchRemove = () => {
+    const count = removeUploadTasksBatch(selectedIds());
+    setSelectMode(false);
+    if (count > 0) props.onToast(`已移除 ${count} 条记录`);
+  };
+
+  const handleBatchRetry = () => {
+    const ids = selectedIds().filter((id) =>
+      uploadTasks().some((t) => t.id === id && t.status === "failed" && t.retryable),
+    );
+    if (ids.length === 0) return;
+    setSelectMode(false);
+    props.onRetryTasks(ids);
+  };
 
   return (
     <View testID="uploads-view" class="flex-1 bg-background min-h-0">
@@ -110,6 +182,7 @@ export function UploadsView(props: UploadsViewProps) {
       >
         {(task) => {
           const badge = () => statusBadgeMeta(task());
+          const isSelected = () => selectedIds().includes(task().id);
           const cat = () =>
             getFileCategory({
               name: task().fileName,
@@ -134,34 +207,62 @@ export function UploadsView(props: UploadsViewProps) {
           };
 
           return (
-            <Card padding="sm" class="gap-2">
+            <Card
+              padding="sm"
+              class={selectMode() && isSelected() ? "border-primary bg-primary/5 gap-2" : "gap-2"}
+            >
               <View class="flex-row items-center gap-3">
-                <CategoryThumbnail category={cat()} name={task().fileName} size="md" />
-                <View class="flex-1 min-w-0 gap-1">
-                  <View class="flex-row items-center gap-1.5">
-                    <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
-                      {task().fileName}
-                    </Text>
-                    <If when={badge()}>
-                      {(b) => <Badge label={b().label} tone={b().tone} />}
-                    </If>
-                  </View>
-                  <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
-                    {metaLine()}
-                  </Text>
-                </View>
+                <If when={selectMode()}>
+                  <Checkbox
+                    testID={`ul-select-${task().fileName}`}
+                    checked={isSelected()}
+                    disabled={!isSelectable(task())}
+                    accessibilityLabel={`选择 ${task().fileName}`}
+                    onChange={() => toggleSelect(task().id)}
+                  />
+                </If>
 
-                <If when={task().status === "failed" && task().retryable}>
+                <PressableRow
+                  testID={`ul-item-${task().fileName}`}
+                  accessibilityLabel={task().fileName}
+                  selected={selectMode() && isSelected()}
+                  onPress={() => {
+                    if (selectMode() && isSelectable(task())) toggleSelect(task().id);
+                  }}
+                  onLongPress={() => {
+                    if (!selectMode() && isSelectable(task())) enterSelectMode(task().id);
+                  }}
+                  class="flex-1"
+                >
+                  <View class="flex-row items-center gap-3">
+                    <CategoryThumbnail category={cat()} name={task().fileName} size="md" />
+                    <View class="flex-1 min-w-0 gap-1">
+                      <View class="flex-row items-center gap-1.5">
+                        <Text class="flex-1 line-clamp-1 text-sm font-medium text-foreground">
+                          {task().fileName}
+                        </Text>
+                        <If when={badge()}>
+                          {(b) => <Badge label={b().label} tone={b().tone} />}
+                        </If>
+                      </View>
+                      <Text class="line-clamp-1 text-xs text-muted-foreground tabular-nums">
+                        {metaLine()}
+                      </Text>
+                    </View>
+                  </View>
+                </PressableRow>
+
+                <If when={!selectMode() && task().status === "failed" && task().retryable}>
                   <IconButton
                     testID={`ul-retry-${task().fileName}`}
                     icon="rotateCw"
                     variant="ghost"
                     size="sm"
                     accessibilityLabel={`重试 ${task().fileName}`}
-                    onPress={() => props.onRetryTask(task().id)}
+                    onPress={() => props.onRetryTasks([task().id])}
                   />
                 </If>
-                <If when={task().status === "completed" || task().status === "failed"}>
+                <If when={!selectMode() && isSelectable(task())}>
                   <IconButton
                     testID={`ul-remove-${task().fileName}`}
                     icon="trash"
@@ -189,6 +290,53 @@ export function UploadsView(props: UploadsViewProps) {
           );
         }}
       </List>
+
+      {/* Multi-select Batch Footer */}
+      <If when={selectMode()}>
+        <View
+          testID="uploads-batch-bar"
+          class="border-t border-border bg-card px-3.5 py-2.5 gap-2.5"
+        >
+          <View class="flex-row items-center justify-between gap-2">
+            <Checkbox
+              testID="uploads-select-all"
+              checked={allSelected()}
+              indeterminate={selectIndeterminate()}
+              label={`已选 ${selectedIds().length} / ${selectableFiltered().length} 项`}
+              onChange={(e) => setSelectAll(e.checked)}
+            />
+            <Button
+              testID="uploads-batch-cancel-btn"
+              variant="ghost"
+              size="sm"
+              label="取消"
+              onPress={() => setSelectMode(false)}
+            />
+          </View>
+          <View class="flex-row gap-2">
+            <Button
+              testID="uploads-batch-remove-btn"
+              variant="secondary"
+              size="sm"
+              leadingIcon="trash"
+              disabled={selectedIds().length === 0}
+              label="移除记录"
+              onPress={handleBatchRemove}
+              class="flex-1"
+            />
+            <Button
+              testID="uploads-batch-retry-btn"
+              variant="primary"
+              size="sm"
+              leadingIcon="rotateCw"
+              disabled={retryableSelectedCount() === 0}
+              label="批量重试"
+              onPress={handleBatchRetry}
+              class="flex-1"
+            />
+          </View>
+        </View>
+      </If>
 
       {/* Upload Source Sheet */}
       <BottomSheet

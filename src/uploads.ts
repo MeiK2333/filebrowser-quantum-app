@@ -271,15 +271,16 @@ export async function runSharedFileUploads(params: {
 export async function retryUploadTask(params: {
   id: string;
   client: FileBrowserClient;
+  notify?: boolean;
   onAuthExpired: (reason: string) => void;
   onDirectoryMutated?: () => Promise<void> | void;
-}): Promise<void> {
-  const { id, client, onAuthExpired, onDirectoryMutated } = params;
+}): Promise<"completed" | "failed" | "authExpired" | "skipped"> {
+  const { id, client, notify = true, onAuthExpired, onDirectoryMutated } = params;
   const task = _uploadTasks().find((t) => t.id === id);
   const src = _retrySources.get(id);
   if (!task || !src) {
-    showToast("无法重试该上传任务，请重新选择文件", "warning");
-    return;
+    if (notify) showToast("无法重试该上传任务，请重新选择文件", "warning");
+    return "skipped";
   }
 
   updateTask(id, { status: "uploading", uploadedBytes: 0, error: undefined });
@@ -322,19 +323,21 @@ export async function retryUploadTask(params: {
       completedAt: Date.now(),
       retryable: false,
     });
-    showToast(`已上传 ${task.fileName}`, "success");
+    if (notify) showToast(`已上传 ${task.fileName}`, "success");
     if (onDirectoryMutated) {
       await onDirectoryMutated();
     }
+    return "completed";
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       updateTask(id, { status: "failed", error: "登录会话已过期" });
       onAuthExpired("登录会话已过期，请重新登录。");
-      return;
+      return "authExpired";
     }
     const msg = err instanceof Error ? err.message : String(err);
     updateTask(id, { status: "failed", error: msg || "上传失败" });
-    showToast(`重试上传失败：${msg}`, "error");
+    if (notify) showToast(`重试上传失败：${msg}`, "error");
+    return "failed";
   }
 }
 
@@ -342,4 +345,18 @@ export async function retryUploadTask(params: {
 export function removeUploadTask(id: string): void {
   _retrySources.delete(id);
   _uploadTasks.update((list) => list.filter((t) => t.id !== id));
+}
+
+/** Removes multiple upload task records by id and returns how many were removed. */
+export function removeUploadTasksBatch(ids: string[]): number {
+  if (ids.length === 0) return 0;
+  const targets = new Set(ids);
+  let removed = 0;
+  _uploadTasks.update((list) => {
+    const next = list.filter((t) => !targets.has(t.id));
+    removed = list.length - next.length;
+    return next;
+  });
+  for (const id of ids) _retrySources.delete(id);
+  return removed;
 }
