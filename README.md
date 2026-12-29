@@ -28,9 +28,10 @@ nsh check
 node scripts/lint-repo.mjs
 node --test scripts/lint-repo.test.mjs
 
-# 在 Android 设备/模拟器上热重载运行 / 打包 APK（输出到 .nsh/out/）
+# 在 Android 设备/模拟器上热重载运行 / 打包仅 arm64-v8a 的 APK（输出到 .nsh/out/）
+# 不传 --abi 时 NSH 默认还会编译 armeabi-v7a，所以打包必须显式指定。
 nsh run --target android
-nsh package --target android
+nsh package --target android --abi arm64-v8a
 ```
 
 ## 测试（严禁裸跑 `nsh test`）

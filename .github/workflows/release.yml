@@ -24,11 +24,11 @@ jobs:
       - name: Checkout tagged commit
         uses: actions/checkout@v6
 
-      # Default package ABIs are arm64-v8a and armeabi-v7a; keep targets aligned with them.
+      # Package only arm64-v8a; keep the Rust target aligned with it.
       - name: Set up Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
 
       # Cache downloaded crates only (not the multi-GB build target directories).
       - name: Cache Cargo dependencies
@@ -153,6 +153,7 @@ jobs:
           mkdir -p dist-release
           ARGS=(
             --target android
+            --abi arm64-v8a
             --format apk
             -o dist-release
             --app-version "${{ steps.meta.outputs.version }}"
@@ -199,7 +200,7 @@ jobs:
             echo "## FileBrowser Quantum Android ${TAG}"
             echo ""
             echo "- 版本：\`${VERSION}\`（Android versionCode \`${{ steps.meta.outputs.build }}\`）"
-            echo "- 支持架构：\`arm64-v8a\`、\`armeabi-v7a\`；最低系统 Android 8（API 26）。"
+            echo "- 支持架构：\`arm64-v8a\`；最低系统 Android 8（API 26）。"
             echo "- 安装方式：下载下方的 \`FileBrowserQuantum-${VERSION}.apk\` 直接安装。"
             echo "- ${SIGNING_LINE}"
             echo "- 完整性校验：下载 \`SHA256SUMS.txt\` 并与 APK 放在同一目录，运行 \`sha256sum -c SHA256SUMS.txt\`。"
