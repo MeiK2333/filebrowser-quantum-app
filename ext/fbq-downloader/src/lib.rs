@@ -68,14 +68,12 @@ pub struct DownloadTask {
     /// Number of bytes downloaded so far.
     pub downloaded_bytes: f64,
     /// Total file size in bytes, or `null` while unknown (e.g. streamed ZIP).
-    #[prop(nullable)]
     pub total_bytes: Option<f64>,
     /// Current transfer rate in bytes per second.
     pub speed_bytes_per_sec: f64,
     /// Whether the server supports HTTP Range resumption.
     pub resumable: bool,
     /// Error message when `status` is `"failed"`.
-    #[prop(nullable)]
     pub error: Option<String>,
     /// True if the task completed previously but the local file no longer exists on disk.
     pub file_missing: bool,
@@ -84,7 +82,6 @@ pub struct DownloadTask {
     /// Last update timestamp in Unix milliseconds.
     pub updated_at: f64,
     /// Completion timestamp in Unix milliseconds.
-    #[prop(nullable)]
     pub completed_at: Option<f64>,
 }
 
@@ -107,7 +104,6 @@ pub struct DownloadActionResult {
     /// Whether the operation succeeded.
     pub ok: bool,
     /// Optional status detail or error message.
-    #[prop(nullable)]
     pub message: Option<String>,
 }
 
@@ -359,7 +355,6 @@ pub struct LocalUploadResult {
     /// HTTP status code (0 for local I/O or network errors).
     pub status: u32,
     /// Error detail when `ok` is false.
-    #[prop(nullable)]
     pub message: Option<String>,
 }
 
@@ -382,12 +377,10 @@ pub struct PlayableMediaResult {
     /// Whether the local copy is ready for playback.
     pub ok: bool,
     /// `file://` URL to pass to the native player when `ok` is true.
-    #[prop(nullable)]
     pub file_url: Option<String>,
     /// Number of non-zero `ctts` flags fields normalized to 0 in the local copy.
     pub patched_count: u32,
     /// Error detail when `ok` is false.
-    #[prop(nullable)]
     pub message: Option<String>,
 }
 
@@ -408,12 +401,10 @@ pub struct ThumbnailResult {
     /// Whether a valid local image file is available.
     pub ok: bool,
     /// `file://` URL to pass to `<Image>` when `ok` is true.
-    #[prop(nullable)]
     pub file_url: Option<String>,
     /// True when served from an existing disk cache entry without a network request.
     pub from_cache: bool,
     /// Error detail when `ok` is false.
-    #[prop(nullable)]
     pub message: Option<String>,
 }
 
