@@ -8,7 +8,8 @@
   "dependencies": {
     "fbq-downloader": {
       "path": "ext/fbq-downloader"
-    }
+    },
+    "nsh-platform-harmonyos": "^0.10.0"
   },
   "fileTypes": [
     {
