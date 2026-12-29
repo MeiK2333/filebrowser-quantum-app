@@ -1,4 +1,4 @@
-import { batch, computed, signal } from "nsh";
+import { batch, computed, effect, lifecycle, signal, untracked } from "nsh";
 import {
   Downloader,
   LocalFiles,
@@ -280,7 +280,7 @@ export interface RemoteFileShareResult {
 }
 
 export interface ShareRemoteFileOptions {
-  /** Stops waiting and suppresses opening the share sheet (the download keeps running). */
+  /** Stops waiting and suppresses opening the share sheet (temporary share downloads are removed). */
   signal?: AbortSignal;
   /** Maximum time to wait for download completion in ms (default 15 minutes; 0 disables). */
   timeoutMs?: number;
@@ -288,6 +288,42 @@ export interface ShareRemoteFileOptions {
 
 const DEFAULT_SHARE_WAIT_TIMEOUT_MS = 15 * 60 * 1000;
 const pendingRemoteShares = new Set<string>();
+/** Downloads created only to back a remote share; removed once sharing ends. */
+const temporaryShareTaskIds = new Set<string>();
+/** Successful temp shares waiting for the app to return from the share sheet (`true` once it left). */
+const deferredShareCleanups = new Map<string, boolean>();
+let shareCleanupWatcherStarted = false;
+
+/** Deletes a temporary share download, its file, and its download record. */
+function cleanupTemporaryShareTask(taskId: string): void {
+  deferredShareCleanups.delete(taskId);
+  if (!temporaryShareTaskIds.delete(taskId)) return;
+  try {
+    removeDownload(taskId, true);
+  } catch {
+    // Best-effort cleanup; the shared result should not be masked by a failed removal.
+  }
+}
+
+/** Removes a task on the next return to the foreground after its share sheet opened. */
+function deferTemporaryShareCleanup(taskId: string): void {
+  if (!shareCleanupWatcherStarted) {
+    shareCleanupWatcherStarted = true;
+    effect(() => {
+      const state = lifecycle();
+      if (state !== "active") {
+        for (const id of deferredShareCleanups.keys()) {
+          deferredShareCleanups.set(id, true);
+        }
+        return;
+      }
+      for (const [id, leftApp] of [...deferredShareCleanups]) {
+        if (leftApp) untracked(() => cleanupTemporaryShareTask(id));
+      }
+    });
+  }
+  deferredShareCleanups.set(taskId, lifecycle() !== "active");
+}
 
 /** True when the task's completed local file is still present on disk. */
 function localTaskFileReady(task: DownloadTask): boolean {
@@ -303,7 +339,8 @@ function localTaskFileReady(task: DownloadTask): boolean {
 /**
  * Shares remote items to other apps as an actual file via the system share sheet.
  * Reuses a matching completed local download when its size still matches, otherwise
- * enqueues (or joins) a download and opens the share sheet once it finishes.
+ * enqueues (or joins) a download and opens the share sheet once it finishes. Downloads
+ * created solely for sharing are temporary and removed after sharing ends.
  */
 export function shareRemoteResourceAsFile(
   params: {
@@ -345,6 +382,7 @@ export function shareRemoteResourceAsFile(
     (t) =>
       t.source === source &&
       t.remotePath === remotePath &&
+      !temporaryShareTaskIds.has(t.id) &&
       localTaskFileReady(t) &&
       (!singleFile ||
         t.totalBytes === null ||
@@ -366,12 +404,15 @@ export function shareRemoteResourceAsFile(
 
   pendingRemoteShares.add(shareKey);
 
+  const existingIds = new Set(_tasks().map((t) => t.id));
   const task = enqueueResourcesDownload(params);
   if (!task) {
     pendingRemoteShares.delete(shareKey);
     // `enqueueResourcesDownload` already toasted the failure reason.
     return Promise.resolve({ ok: false });
   }
+  const temporary = !existingIds.has(task.id);
+  if (temporary) temporaryShareTaskIds.add(task.id);
 
   if (task.status !== "completed") {
     showToast("文件下载完成后将自动打开分享面板", "default", 3600);
@@ -394,6 +435,7 @@ export function shareRemoteResourceAsFile(
       settled = true;
       detach();
       pendingRemoteShares.delete(shareKey);
+      if (temporary) cleanupTemporaryShareTask(task.id);
       resolve(result);
     };
 
@@ -429,6 +471,10 @@ export function shareRemoteResourceAsFile(
         detach();
         void shareDownloadedFile(current.id).then((res) => {
           pendingRemoteShares.delete(shareKey);
+          if (temporary) {
+            if (res.ok) deferTemporaryShareCleanup(current.id);
+            else cleanupTemporaryShareTask(current.id);
+          }
           resolve({
             ok: res.ok,
             message: res.message ?? undefined,
@@ -457,7 +503,7 @@ export function shareRemoteResourceAsFile(
       timer = setTimeout(() => {
         finish({
           ok: false,
-          message: "等待下载完成超时，可稍后在下载列表中分享",
+          message: "等待下载完成超时，请重试",
           taskId: task.id,
         });
       }, timeoutMs);
