@@ -1,5 +1,5 @@
-import { batch, computed, effect, List, Scroll, signal, Text, View } from "nsh";
-import { Haptics } from "nsh/mobile";
+import { batch, computed, effect, List, platform, Scroll, signal, Text, View } from "nsh";
+import { BackHandler, Haptics } from "nsh/mobile";
 import { ApiError, type FileBrowserClient } from "../api";
 import type { IncomingSharedFile } from "../store";
 import type { ResourceItem, ScopeInfo } from "../types";
@@ -8,6 +8,7 @@ import {
   Banner,
   Button,
   CategoryThumbnail,
+  confirmAction,
   DialogHeader,
   EmptyState,
   Icon,
@@ -214,10 +215,19 @@ export function ShareUploadModal(props: ShareUploadModalProps) {
 
     if (failCount === 0) {
       Haptics.notification("success");
-      const loc = `${targetSource}:${targetPath}`;
-      props.onToast(`已上传 ${okCount} 个文件到 ${loc}`, "success");
-      props.onCancel();
       props.onUploaded({ targetSource, targetPath, uploadedCount: okCount });
+      const message = `已上传 ${okCount} 个文件到 ${targetSource}:${targetPath}`;
+      if (platform.os !== "android" || props.files().length > 0) {
+        props.onToast(message, "success");
+        return;
+      }
+      const goBack = await confirmAction({
+        title: "上传成功",
+        description: message,
+        cancelLabel: "留在当前应用",
+        confirmLabel: "返回之前的应用",
+      });
+      if (goBack && props.files().length === 0) BackHandler.exitApp();
     } else {
       Haptics.notification("error");
       error.set(
